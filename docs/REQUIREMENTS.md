@@ -25,7 +25,7 @@ Status key: V = implemented and verified for the stated evidence only; U = imple
 | SCR-02 | Real streaming, monitors, adaptive quality/FPS and bandwidth | N | periodic JPEG only; no video streaming |
 | FIL-01 | Secure bidirectional selected/shared files, progress, cancellation, history and configured destination | P | restricted transfer directory and size cap; no progress/cancellation/history/configurable folder; races and quota unreviewed |
 | MON-01 | CPU/GPU/RAM/storage, available storage, VRAM, labelled temperatures and network | P | CPU/RAM/storage and optional NVIDIA GPU/temp in `core.py`; others unavailable, temperature UI label ambiguous |
-| MON-02 | Utilization history, latency and low-overhead generic hardware support | P | polling every 5s on PC tab; no charts/RTT measurement; GPU subprocess per poll |
+| MON-02 | Utilization history, latency and low-overhead generic hardware support | P | PC tab polls every 5s; GPU subprocess samples shared in a 4s cache; no charts, RTT measurement or overhead benchmark |
 | MAC-01 | Bounded editable macros, mouse/keys/delays, favorites, cancel/import/export | P | browser-local shortcut sequences limited to ten chords; no validated server macro schema or full editor |
 | PER-01 | Themes, sensitivities, navigation/buttons, profiles, preferences/reset and nonsecret import/export | P | browser localStorage themes and some ordering/settings; no complete layout editor, reset or safe export |
 | UI-01 | Premium responsive iPhone UX, four tabs, settings, safe areas, accessible contrast/reduced motion | P | basic four tabs and safe-area CSS; M2 redesign and accessibility validation outstanding |

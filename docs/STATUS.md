@@ -12,6 +12,8 @@ Tray menu now has Pause remote input and Resume remote input. Pause disconnects 
 
 Input cleanup now fails closed: an input error stops the session, and if disconnect cleanup fails, later controller sessions are rejected until a cleanup retry succeeds. This behavior has mocked coverage; actual Windows failure behavior has not been physically verified. Latest suite: 23 passed, one existing Starlette warning. JavaScript syntax validation passed.
 
+Status requests now share a four-second metrics cache and serialize sampling, limiting duplicate GPU subprocesses during overlapping requests. The existing five-second dashboard polling remains unchanged. Latest suite: 25 passed, one existing Starlette warning. This is a tested reduction in duplicate work, not a measured CPU or latency benchmark.
+
 Known issues: preview indicator visibility and screen behavior require physical Windows testing; WebSocket limits need further stress testing; no total file quota and filesystem races/reparse-point handling require review. Keyboard IME/live input and gyroscope are experimental; touchpad is height-capped; metric wrapping and GPU temperature label were improved but not visually verified. See SECURITY.md and ROADMAP.md.
 
 Next: continue authentication/session hardening and review remaining security blockers. Verify preview, UI and physical input on Windows and iPhone when devices are available. Private iPhone exposure is not yet approved.

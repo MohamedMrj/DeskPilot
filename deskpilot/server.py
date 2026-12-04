@@ -12,6 +12,7 @@ MAX_FILE=25*1024*1024
 MAX_SOCKET_CONNECTIONS=8
 MAX_AUTH_MESSAGE=1024
 TOKEN_LIFETIME=30*24*60*60
+METRICS_CACHE_SECONDS=4
 class Pair(BaseModel):
     code: str=Field(pattern=r'^[0-9]{6}$')
     name: str=Field(min_length=1,max_length=60)
@@ -29,6 +30,7 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
     app.state.pairing=pairing; app.state.devices=devices
     app.state.origins=origins; active=None; socket_count=0; control_paused=False; cleanup_required=False; guard=asyncio.Lock(); preview_lock=asyncio.Lock()
+    metrics_lock=asyncio.Lock(); metrics_cache={'value':None,'expires':0.0}
     def allowed(origin): return origin in origins
     def allowed_host(host):
         return host.lower() in ({o.split('://',1)[1].lower() for o in origins} | {'127.0.0.1:8765','localhost:8765'})
@@ -98,7 +100,18 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
     @app.get('/api/status')
     async def status(req:Request):
         auth(req); caps={k:bool(config[k]) for k in ('power','clipboard','screen','files')}; caps['screen'] = caps['screen'] and preview_indicator is not None
-        return {'metrics':await asyncio.to_thread(metrics),'capabilities':caps,'launcher':list(config['launcher'])}
+        async with metrics_lock:
+            if metrics_cache['value'] is None or clock()>=metrics_cache['expires']:
+                # The worker cannot be cancelled; finish it before releasing the
+                # lock so a cancelled request cannot start duplicate GPU queries.
+                sample=asyncio.create_task(asyncio.to_thread(metrics))
+                try: result=await asyncio.shield(sample)
+                except asyncio.CancelledError:
+                    await sample
+                    raise
+                metrics_cache.update(value=result,expires=clock()+METRICS_CACHE_SECONDS)
+            result=metrics_cache['value']
+        return {'metrics':result,'capabilities':caps,'launcher':list(config['launcher'])}
     def preview_session(token):
         if not config['screen'] or preview_indicator is None: raise HTTPException(403,'Screen preview unavailable locally')
         if not active or active['token_hash']!=digest(token) or active['revoked'].is_set() or active['closing']: raise HTTPException(403,'Active controller session required')

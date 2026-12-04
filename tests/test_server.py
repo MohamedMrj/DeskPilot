@@ -128,6 +128,47 @@ def test_static(env):
     a,c,f,p=env
     assert c.get('/').status_code==200 and c.get('/manifest.webmanifest').status_code==200 and c.get('/app.js').status_code==200
 
+def test_status_metrics_are_shared_and_refresh_after_cache_expiry(tmp_path,monkeypatch):
+    import deskpilot.server as server
+    now=[1000.0]; calls=[]
+    def sample():
+        calls.append(True)
+        return {'cpu':len(calls)}
+    monkeypatch.setattr(server,'metrics',sample)
+    a=create_app(Fake(),tmp_path,{ORIGIN},clock=lambda:now[0])
+    with TestClient(a,base_url=ORIGIN) as c:
+        assert c.get('/api/status').status_code==401
+        assert calls==[]
+        t=pair(a,c); headers={'Authorization':'Bearer '+t}
+        assert c.get('/api/status',headers=headers).json()['metrics']=={'cpu':1}
+        assert c.get('/api/status',headers=headers).json()['metrics']=={'cpu':1}
+        now[0]+=server.METRICS_CACHE_SECONDS
+        assert c.get('/api/status',headers=headers).json()['metrics']=={'cpu':2}
+        assert len(calls)==2
+
+def test_concurrent_status_requests_share_one_metrics_sample(tmp_path,monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    import deskpilot.server as server
+    entered=threading.Event(); finish=threading.Event(); calls=[]
+    def sample():
+        calls.append(True); entered.set()
+        if not finish.wait(5): raise RuntimeError('metrics test timed out')
+        return {'cpu':42}
+    monkeypatch.setattr(server,'metrics',sample)
+    a=create_app(Fake(),tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        t=pair(a,c); headers={'Authorization':'Bearer '+t}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first=pool.submit(c.get,'/api/status',headers=headers)
+            try:
+                assert entered.wait(2)
+                second=pool.submit(c.get,'/api/status',headers=headers)
+            finally: finish.set()
+            assert first.result(timeout=5).json()['metrics']=={'cpu':42}
+            assert second.result(timeout=5).json()['metrics']=={'cpu':42}
+        assert len(calls)==1
+
 def test_unpair_disconnects_active_session_and_releases(tmp_path):
     f=Fake(); a=create_app(f,tmp_path,{ORIGIN})
     with TestClient(a,base_url=ORIGIN) as c:
@@ -212,11 +253,13 @@ def test_unpair_other_device_preserves_active_session_and_reconnect(tmp_path):
             w.send_json({'token':first}); assert w.receive_json()['type']=='ready'
 
 class FakeIndicator:
-    def __init__(self): self.visible=False; self.events=[]; self.fail=False
+    def __init__(self):
+        import threading
+        self.visible=False; self.events=[]; self.fail=False; self.hidden=threading.Event(); self.hidden.set()
     def show(self):
         if self.fail: raise RuntimeError('unavailable')
-        self.visible=True; self.events.append('show')
-    def hide(self): self.visible=False; self.events.append('hide')
+        self.visible=True; self.hidden.clear(); self.events.append('show')
+    def hide(self): self.visible=False; self.events.append('hide'); self.hidden.set()
     def is_visible(self): return self.visible
 
 class ScreenFake(Fake):
@@ -245,6 +288,7 @@ def test_screen_requires_enabled_indicator_active_session_and_explicit_start(tmp
             assert not indicator.visible
             assert c.get('/api/screen',headers=h).status_code==403
             assert c.post('/api/screen/start',headers=h).status_code==200
+        assert indicator.hidden.wait(2)
         assert not indicator.visible
         assert c.get('/api/screen',headers=h).status_code==403
         assert indicator.events==['show','hide','show','hide']

@@ -75,3 +75,5 @@ nav button:active{background:var(--pad);color:var(--accent)}
 @media(hover:hover){button:hover:not(:disabled):not(.active):not([aria-pressed=true]){background:var(--pad)}#pairBtn:hover,#sendText:hover{filter:brightness(1.08);background:var(--accent)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 #mouseButtons button{text-transform:capitalize}#notice{cursor:pointer}
+#pad{position:relative}#pad.edge-on::after{content:"";position:absolute;top:12px;bottom:12px;right:0;width:44px;border-left:1px dashed var(--line);border-radius:0 20px 20px 0;pointer-events:none}
+.numpad{grid-template-columns:repeat(4,1fr)}.numpad button{font-size:20px;min-height:52px}.windows button{text-align:left;overflow-wrap:anywhere;grid-column:1/-1}

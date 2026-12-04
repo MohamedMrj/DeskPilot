@@ -18,7 +18,8 @@ MAX_SOCKET_CONNECTIONS=8
 MAX_AUTH_MESSAGE=1024
 TOKEN_LIFETIME=30*24*60*60
 METRICS_CACHE_SECONDS=4
-SENSITIVE_CAPABILITIES=('power','clipboard','screen','files')
+SENSITIVE_CAPABILITIES=('power','clipboard','screen','files','windows')
+MAX_WINDOWS=40
 class Pair(BaseModel):
     code: str=Field(pattern=r'^[0-9]{6}$')
     name: str=Field(min_length=1,max_length=60)
@@ -26,7 +27,7 @@ class Pair(BaseModel):
 def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=time.time, preview_indicator=None):
     root=Path(directory); root.mkdir(parents=True,exist_ok=True)
     statefile=root/'devices.json'; configfile=root/'config.json'
-    defaults={'launcher':{},'power':False,'clipboard':False,'screen':False,'files':False}
+    defaults={'launcher':{},'power':False,'clipboard':False,'screen':False,'files':False,'windows':False}
     if not configfile.exists(): configfile.write_text(json.dumps(defaults,indent=2),encoding='utf-8')
     raw_config=json.loads(configfile.read_text(encoding='utf-8'))
     if not isinstance(raw_config,dict): raise ValueError('DeskPilot configuration must be a JSON object')
@@ -291,6 +292,23 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
         token=require_capability(req,'files'); p=filename(name)
         if not p.is_file(): raise HTTPException(404)
         return AuthorizedFileResponse(p,filename=p.name,media_type='application/octet-stream',authorized=lambda:permitted(token,'files'))
+    @app.get('/api/windows')
+    async def list_windows(req:Request):
+        token=require_capability(req,'windows')
+        try: found=await asyncio.to_thread(adapter.windows)
+        except Exception: raise HTTPException(503,'Window list unavailable')
+        if not permitted(token,'windows'): raise HTTPException(403,'Capability not enabled for this device')
+        out=[]
+        for item in (found or [])[:MAX_WINDOWS]:
+            if isinstance(item,dict) and type(item.get('id')) is int and isinstance(item.get('title'),str): out.append({'id':item['id'],'title':item['title'][:80]})
+        return out
+    @app.post('/api/windows/{window_id}/focus')
+    async def focus_window(window_id:int,req:Request):
+        token=require_capability(req,'windows')
+        try: await asyncio.to_thread(adapter.focus_window,window_id)
+        except ValueError: raise HTTPException(404,'Window no longer available')
+        except Exception: raise HTTPException(503,'Could not switch to that window')
+        return {'ok':True}
     def num(value,limit):
         if type(value) not in (int,float) or not math.isfinite(value) or abs(value)>limit: raise ValueError('Invalid numeric input')
         return value
@@ -308,6 +326,9 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
             if type(msg.get('down'))!=bool: raise ValueError('Invalid hold')
             adapter.hold(msg.get('button','left'),msg['down'])
         elif t=='scroll': adapter.scroll(int(num(msg.get('x',0),20)),int(num(msg.get('y',0),20)))
+        elif t=='zoom':
+            steps=int(num(msg.get('y',0),10))
+            if steps: adapter.zoom(steps)
         elif t=='keys':
             keys=msg.get('keys')
             if not isinstance(keys,list) or not 1<=len(keys)<=4 or any(not isinstance(k,str) or len(k)>30 for k in keys): raise ValueError('Invalid chord')
@@ -380,7 +401,7 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
                     result=dispatch(msg,token)
                     if result: await w.send_json(result)
                 except OSError as exc:
-                    if isinstance(msg,dict) and msg.get('type') in ('keys','hold','release'):
+                    if isinstance(msg,dict) and msg.get('type') in ('keys','hold','release','zoom'):
                         await w.send_json({'type':'error','message':'Input error; connection stopped for safety'})
                         break
                     is_text=isinstance(msg,dict) and msg.get('type')=='text'

@@ -28,7 +28,7 @@ def grant(app,client,token,*capabilities):
         if client.portal: client.portal.call(app.state.set_device_capability,key,capability,True)
         else: asyncio.run(app.state.set_device_capability(key,capability,True))
 
-@pytest.mark.parametrize('capability',['power','clipboard','screen','files'])
+@pytest.mark.parametrize('capability',['power','clipboard','screen','files','windows'])
 @pytest.mark.parametrize('invalid',['false',1,None])
 def test_sensitive_capability_configuration_requires_json_boolean(tmp_path,capability,invalid):
     config={capability:invalid}; path=tmp_path/'config.json'
@@ -630,3 +630,50 @@ def test_corrupt_device_state_fails_closed_and_is_preserved(tmp_path):
     assert a.state.devices=={}
     assert (tmp_path/'devices.corrupt.json').read_text(encoding='utf-8')=='{not json'
 
+
+
+def test_zoom_command_is_bounded_and_validated(tmp_path):
+    f=Fake(); a=create_app(f,tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        t=pair(a,c)
+        with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+            w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
+            w.send_json({'type':'zoom','y':3}); w.send_json({'type':'zoom','y':0})
+            w.send_json({'type':'zoom','y':999}); assert w.receive_json()['type']=='error'
+            w.send_json({'type':'zoom','y':'1'}); assert w.receive_json()['type']=='error'
+            w.send_json({'type':'ping','id':1}); assert w.receive_json()['type']=='pong'
+        assert ('zoom',3) in f.events and not any(e[0]=='zoom' and e[1] not in (3,) for e in f.events)
+
+
+class WindowsFake(Fake):
+    def __init__(self): super().__init__(); self.listing=[{'id':7,'title':'Notes'},{'id':8,'title':'x'*200},{'id':'bad','title':'no'},{'id':9,'title':5}]; self.fail=False
+    def windows(self):
+        if self.fail: raise RuntimeError('boom')
+        return self.listing
+    def focus_window(self,wid):
+        self.events.append(('focus_window',wid))
+        if wid not in (7,8): raise ValueError('Unknown window')
+        if self.fail: raise OSError('no')
+
+def test_windows_capability_requires_config_and_grant_and_sanitizes(tmp_path):
+    f=WindowsFake()
+    a=create_app(f,tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        t=pair(a,c); h={'Authorization':'Bearer '+t}
+        assert c.get('/api/windows',headers=h).status_code==403
+        assert c.post('/api/windows/7/focus',headers=h).status_code==403
+    (tmp_path/'config.json').write_text(json.dumps({'windows':True}))
+    a=create_app(f,tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        t=pair(a,c); h={'Authorization':'Bearer '+t}
+        assert c.get('/api/windows',headers=h).status_code==403
+        grant(a,c,t,'windows')
+        r=c.get('/api/windows',headers=h); assert r.status_code==200
+        data=r.json(); assert [w['id'] for w in data]==[7,8] and len(data[1]['title'])==80
+        assert c.post('/api/windows/7/focus',headers=h).status_code==200 and ('focus_window',7) in f.events
+        assert c.post('/api/windows/999/focus',headers=h).status_code==404
+        assert c.post('/api/windows/abc/focus',headers=h).status_code==422
+        assert c.get('/api/windows').status_code==401
+        f.fail=True
+        assert c.get('/api/windows',headers=h).status_code==503
+        assert c.post('/api/windows/7/focus',headers=h).status_code==503

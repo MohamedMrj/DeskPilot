@@ -68,7 +68,7 @@ def tray_permission_items(server,app,menu_item,menu):
     items=[]
     for number,(key,name,grants) in enumerate(devices,1):
         choices=[menu_item('PC setting must also be enabled',None,enabled=False)]
-        for capability,label in [('clipboard','Clipboard'),('screen','Screen preview'),('files','File transfer'),('power','Power controls')]:
+        for capability,label in [('clipboard','Clipboard'),('screen','Screen preview'),('files','File transfer'),('windows','App switcher (window titles)'),('power','Power controls')]:
             enabled=grants.get(capability) is True
             actions=menu(menu_item('Grant',permission_action(key,capability,True)),
                          menu_item('Remove grant',permission_action(key,capability,False)))

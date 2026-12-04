@@ -124,3 +124,76 @@ test('natural scrolling preference reverses both axes', () => {
   assert.equal(vm.runInContext('sx',reversed.context),1);
   assert.equal(vm.runInContext('sy',reversed.context),-1);
 });
+
+function enable(t,...names){for(const n of names)t.elements[n]={checked:true}}
+const sv=(t,name)=>vm.runInContext(name,t.context);
+function frameOnce(t){vm.runInContext("(()=>{let z=Math.trunc(sz);if(z){send('zoom',{y:z});sz-=z}})()",t.context)}
+
+test('pinching apart zooms in and does not scroll',()=>{
+  const t=touchpad(); enable(t,'pinch');
+  t.pad.onpointerdown(t.event(1,100,100)); t.pad.onpointerdown(t.event(2,200,100));
+  for(let i=1;i<=12;i++){t.pad.onpointermove(t.event(1,100-i*3,100));t.pad.onpointermove(t.event(2,200+i*3,100))}
+  assert.ok(sv(t,'sz')>1,'zoom accumulates');
+  assert.equal(sv(t,'sx')+sv(t,'sy'),0);
+  frameOnce(t);
+  assert.ok(t.sent.some(m=>m.type==='zoom'&&m.data.y>0));
+});
+
+test('pinching together zooms out',()=>{
+  const t=touchpad(); enable(t,'pinch');
+  t.pad.onpointerdown(t.event(1,50,100)); t.pad.onpointerdown(t.event(2,250,100));
+  for(let i=1;i<=12;i++){t.pad.onpointermove(t.event(1,50+i*3,100));t.pad.onpointermove(t.event(2,250-i*3,100))}
+  assert.ok(sv(t,'sz')<-1);
+});
+
+test('two fingers moving together still scroll when pinch is enabled',()=>{
+  const t=touchpad(); enable(t,'pinch');
+  t.pad.onpointerdown(t.event(1,100,100)); t.pad.onpointerdown(t.event(2,200,100));
+  for(let i=1;i<=12;i++){t.pad.onpointermove(t.event(1,100,100+i*4));t.pad.onpointermove(t.event(2,200,100+i*4))}
+  assert.ok(sv(t,'sy')>1,'scrolls');
+  assert.equal(sv(t,'sz'),0);
+});
+
+test('three-finger swipe sends one app-switch, Task View or desktop shortcut',()=>{
+  const run=(dx,dy)=>{const t=touchpad(); enable(t,'threeFinger');
+    for(const id of [1,2,3])t.pad.onpointerdown(t.event(id,100+id*30,200));
+    for(let i=1;i<=10;i++)for(const id of [1,2,3])t.pad.onpointermove(t.event(id,100+id*30+dx*i/10,200+dy*i/10));
+    for(const id of [1,2,3])t.pad.onpointerup(t.event(id));
+    return t.sent.filter(m=>m.type==='keys').map(m=>m.data.keys.join('+'))};
+  assert.deepEqual(run(200,0),['alt+tab']);
+  assert.deepEqual(run(-200,0),['alt+tab']);
+  assert.deepEqual(run(0,-200),['win+tab']);
+  assert.deepEqual(run(0,200),['win+d']);
+});
+
+test('three-finger swipe is ignored when disabled and a three-finger tap never clicks',()=>{
+  const t=touchpad();
+  for(const id of [1,2,3])t.pad.onpointerdown(t.event(id,100+id*30,200));
+  for(let i=1;i<=10;i++)for(const id of [1,2,3])t.pad.onpointermove(t.event(id,100+id*30+20*i,200));
+  for(const id of [1,2,3])t.pad.onpointerup(t.event(id));
+  assert.deepEqual(t.sent,[]);
+  const u=touchpad();
+  for(const id of [1,2,3])u.pad.onpointerdown(u.event(id,10*id,10)); for(const id of [1,2,3])u.pad.onpointerup(u.event(id));
+  assert.deepEqual(u.sent,[]);
+});
+
+test('edge strip scrolls instead of moving the cursor, and only on the right edge',()=>{
+  const t=touchpad(); enable(t,'edgeScroll'); t.pad.getBoundingClientRect=()=>({right:300});
+  t.pad.onpointerdown(t.event(1,280,100)); t.pad.onpointermove(t.event(1,280,160));
+  assert.ok(sv(t,'sy')>5); assert.equal(sv(t,'dy'),0);
+  const u=touchpad(); enable(u,'edgeScroll'); u.pad.getBoundingClientRect=()=>({right:300});
+  u.pad.onpointerdown(u.event(1,100,100)); u.pad.onpointermove(u.event(1,100,160));
+  assert.equal(sv(u,'sy'),0); assert.ok(sv(u,'dy')>0);
+});
+
+test('long press right-clicks only when enabled and the finger stayed still',()=>{
+  const t=touchpad(); enable(t,'longPress'); t.time.value=1000;
+  t.pad.onpointerdown(t.event(1,50,50)); t.time.value=1700; t.pad.onpointerup(t.event(1));
+  assert.deepEqual(t.sent.map(m=>[m.type,m.data?.button]),[['click','right']]);
+  const u=touchpad(); u.time.value=1000;
+  u.pad.onpointerdown(u.event(1,50,50)); u.time.value=1700; u.pad.onpointerup(u.event(1));
+  assert.deepEqual(u.sent,[]);
+  const m=touchpad(); enable(m,'longPress'); m.time.value=1000;
+  m.pad.onpointerdown(m.event(1,50,50)); m.pad.onpointermove(m.event(1,90,50)); m.time.value=1700; m.pad.onpointerup(m.event(1));
+  assert.ok(!m.sent.some(x=>x.type==='click'));
+});

@@ -1,10 +1,80 @@
-import argparse, ipaddress, os, re, sys, threading, secrets, time
+import argparse, asyncio, ipaddress, os, re, sys, threading, secrets, time
 from pathlib import Path
 from urllib.parse import urlsplit
 import uvicorn
 from .core import Windows
 from .server import create_app
 from .preview_indicator import PreviewIndicator
+
+def submit_tray_action(server, icon, action, success_message):
+    """Run a server action and report its result without exposing details."""
+    loop=getattr(server,'desk_loop',None)
+    if loop is None:
+        icon.notify('Server is not ready.','DeskPilot')
+        return
+    operation=action()
+    try: future=asyncio.run_coroutine_threadsafe(operation,loop)
+    except RuntimeError:
+        operation.close()
+        icon.notify('Server is not ready.','DeskPilot')
+        return
+    def finished(result):
+        try: result.result()
+        except Exception: icon.notify('Action failed. Check the companion and try again.','DeskPilot')
+        else: icon.notify(success_message,'DeskPilot')
+    future.add_done_callback(finished)
+
+def tray_devices(server,app):
+    loop=getattr(server,'desk_loop',None)
+    if loop is None: return None
+    operation=app.state.list_devices()
+    try: future=asyncio.run_coroutine_threadsafe(operation,loop)
+    except RuntimeError:
+        operation.close()
+        return None
+    try: return future.result(timeout=1)
+    except Exception:
+        future.cancel()
+        return None
+
+def tray_label(number,name):
+    label=''.join(c for c in name if c.isprintable()).strip()[:40] if isinstance(name,str) else ''
+    return f'{number}. '+(label or 'Unnamed device').replace('&','&&')
+
+def tray_device_items(server, app, menu_item):
+    """Build local revoke actions without exposing device token hashes."""
+    devices=tray_devices(server,app)
+    if devices is None: return [menu_item('Device list unavailable',None,enabled=False)]
+    if not devices: return [menu_item('No paired devices',None,enabled=False)]
+    def revoke_action(key):
+        def action(icon,item):
+            submit_tray_action(server,icon,lambda:app.state.revoke_devices(key),
+                               'Device revoked. Refresh the device list.')
+        return action
+    items=[]
+    for number,(key,name,grants) in enumerate(devices,1):
+        items.append(menu_item(tray_label(number,name),revoke_action(key)))
+    return items
+
+def tray_permission_items(server,app,menu_item,menu):
+    devices=tray_devices(server,app)
+    if devices is None: return [menu_item('Device list unavailable',None,enabled=False)]
+    if not devices: return [menu_item('No paired devices',None,enabled=False)]
+    def permission_action(key,capability,enabled):
+        def action(icon,item):
+            submit_tray_action(server,icon,lambda:app.state.set_device_capability(key,capability,enabled),
+                               'Device permission updated. Check PC settings and refresh the device list.')
+        return action
+    items=[]
+    for number,(key,name,grants) in enumerate(devices,1):
+        choices=[menu_item('PC setting must also be enabled',None,enabled=False)]
+        for capability,label in [('clipboard','Clipboard'),('screen','Screen preview'),('files','File transfer'),('power','Power controls')]:
+            enabled=grants.get(capability) is True
+            actions=menu(menu_item('Grant',permission_action(key,capability,True)),
+                         menu_item('Remove grant',permission_action(key,capability,False)))
+            choices.append(menu_item(f'{label} ({"granted" if enabled else "not granted"})',actions))
+        items.append(menu_item(tray_label(number,name),menu(*choices)))
+    return items
 
 def canonical_https_origin(origin):
     """Validate an HTTPS origin and match the browser's usual serialization."""
@@ -56,27 +126,17 @@ def main():
         url=a.origin[0] if a.origin else 'http://127.0.0.1:8765'
         path=root/'pair-url.png'; qrcode.make(url).save(path); os.startfile(path)
     def revoke(icon,item):
-        # Execute revocation on the server event loop, including active cleanup.
-        if hasattr(server,'desk_loop'): __import__('asyncio').run_coroutine_threadsafe(app.state.revoke_devices(),server.desk_loop)
+        submit_tray_action(server,icon,app.state.revoke_devices,'All devices revoked.')
     def control(icon, paused):
-        if not hasattr(server,'desk_loop'):
-            icon.notify('Server is not ready.','DeskPilot')
-            return
-        operation=app.state.pause_control() if paused else app.state.resume_control()
-        future=__import__('asyncio').run_coroutine_threadsafe(operation,server.desk_loop)
-        def finished(result):
-            try: result.result()
-            except Exception: icon.notify('Could not change remote input state.','DeskPilot')
-            else: icon.notify('Remote input paused.' if paused else 'Remote input resumed.','DeskPilot')
-        future.add_done_callback(finished)
+        submit_tray_action(server,icon,app.state.pause_control if paused else app.state.resume_control,
+                           'Remote input paused.' if paused else 'Remote input resumed.')
     def stop(icon,item): server.should_exit=True; icon.stop()
     def run():
-        import asyncio
         async def serve():
             server.desk_loop=asyncio.get_running_loop(); await server.serve()
         asyncio.run(serve())
     thread=threading.Thread(target=run,daemon=True); thread.start()
-    icon=pystray.Icon('DeskPilot',image,'DeskPilot',menu=pystray.Menu(pystray.MenuItem('New pairing code',pairing),pystray.MenuItem('Show connection QR',qr),pystray.MenuItem('Open settings folder',lambda i,m:os.startfile(root)),pystray.MenuItem('Pause remote input',lambda i,m:control(i,True)),pystray.MenuItem('Resume remote input',lambda i,m:control(i,False)),pystray.MenuItem('Revoke all devices',revoke),pystray.MenuItem('Exit',stop)))
+    icon=pystray.Icon('DeskPilot',image,'DeskPilot',menu=pystray.Menu(pystray.MenuItem('New pairing code',pairing),pystray.MenuItem('Show connection QR',qr),pystray.MenuItem('Open settings folder',lambda i,m:os.startfile(root)),pystray.MenuItem('Pause remote input',lambda i,m:control(i,True)),pystray.MenuItem('Resume remote input',lambda i,m:control(i,False)),pystray.MenuItem('Revoke a device',pystray.Menu(lambda:tray_device_items(server,app,pystray.MenuItem))),pystray.MenuItem('Device permissions',pystray.Menu(lambda:tray_permission_items(server,app,pystray.MenuItem,pystray.Menu))),pystray.MenuItem('Refresh device list',lambda i,m:None),pystray.MenuItem('Revoke all devices',revoke),pystray.MenuItem('Exit',stop)))
     try: icon.run()
     finally: server.should_exit=True; thread.join(timeout=5)
 if __name__=='__main__': main()

@@ -18,6 +18,7 @@ MAX_SOCKET_CONNECTIONS=8
 MAX_AUTH_MESSAGE=1024
 TOKEN_LIFETIME=30*24*60*60
 METRICS_CACHE_SECONDS=4
+SENSITIVE_CAPABILITIES=('power','clipboard','screen','files')
 class Pair(BaseModel):
     code: str=Field(pattern=r'^[0-9]{6}$')
     name: str=Field(min_length=1,max_length=60)
@@ -27,7 +28,12 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
     statefile=root/'devices.json'; configfile=root/'config.json'
     defaults={'launcher':{},'power':False,'clipboard':False,'screen':False,'files':False}
     if not configfile.exists(): configfile.write_text(json.dumps(defaults,indent=2),encoding='utf-8')
-    config={**defaults,**json.loads(configfile.read_text(encoding='utf-8'))}
+    raw_config=json.loads(configfile.read_text(encoding='utf-8'))
+    if not isinstance(raw_config,dict): raise ValueError('DeskPilot configuration must be a JSON object')
+    config={**defaults,**raw_config}
+    for capability in SENSITIVE_CAPABILITIES:
+        if type(config[capability]) is not bool:
+            raise ValueError(f'Configuration {capability} must be true or false')
     devices=json.loads(statefile.read_text(encoding='utf-8')) if statefile.exists() else {}
     def save():
         tmp=statefile.with_suffix('.tmp'); tmp.write_text(json.dumps(devices,indent=2),encoding='utf-8'); tmp.replace(statefile)
@@ -53,6 +59,15 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
         token=req.headers.get('authorization','').removeprefix('Bearer ')
         if not valid(token): raise HTTPException(401,'Pair first')
         return token
+    def permitted(token,capability):
+        if not valid(token) or config[capability] is not True: return False
+        record=devices[digest(token)]
+        grants=record.get('capabilities')
+        return isinstance(grants,dict) and grants.get(capability) is True
+    def require_capability(req,capability):
+        token=auth(req)
+        if not permitted(token,capability): raise HTTPException(403,'Capability not enabled for this device')
+        return token
     async def revoke_devices(token_hash=None):
         # All mutations and session transitions happen on the server event loop.
         async with guard:
@@ -67,6 +82,30 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
             if session: session['revoked'].set()
         if session: await session['stopped'].wait()
     app.state.revoke_devices=revoke_devices
+    async def list_devices():
+        async with guard:
+            return [(key,record.get('name','Unknown device'),
+                     {cap:isinstance(record.get('capabilities'),dict) and record['capabilities'].get(cap) is True for cap in SENSITIVE_CAPABILITIES})
+                    for key,record in devices.items() if isinstance(record,dict)]
+    app.state.list_devices=list_devices
+    async def set_device_capability(token_hash,capability,enabled):
+        if capability not in SENSITIVE_CAPABILITIES or type(enabled) is not bool: raise ValueError('Invalid capability')
+        async with guard:
+            record=devices.get(token_hash)
+            if not isinstance(record,dict): raise ValueError('Unknown device')
+            previous=record.copy()
+            grants=record.get('capabilities')
+            grants=dict(grants) if isinstance(grants,dict) else {}
+            grants[capability]=enabled
+            record['capabilities']=grants
+            try: save()
+            except OSError:
+                record.clear(); record.update(previous)
+                raise
+            session=active if active and active['token_hash']==token_hash and not enabled else None
+            if session and capability=='power': session['pending_power']=None
+        if session and capability=='screen': await stop_preview(session)
+    app.state.set_device_capability=set_device_capability
     async def pause_control():
         nonlocal control_paused
         async with guard:
@@ -97,14 +136,14 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
         if len(attempts)>=5: raise HTTPException(429,'Too many attempts; wait or restart locally')
         attempts.append(now)
         if now>pairing['until'] or not hmac.compare_digest(p.code,pairing['code']): raise HTTPException(401,'Invalid or expired code')
-        token=secrets.token_urlsafe(32); devices[digest(token)]={'name':p.name,'created':wallclock()}; save(); pairing['until']=0; pairing['code']=''; attempts.clear()
+        token=secrets.token_urlsafe(32); devices[digest(token)]={'name':p.name,'created':wallclock(),'capabilities':{cap:False for cap in SENSITIVE_CAPABILITIES}}; save(); pairing['until']=0; pairing['code']=''; attempts.clear()
         return {'token':token}
     @app.post('/api/unpair')
     async def unpair(req:Request):
         token=auth(req); await revoke_devices(digest(token)); return {'ok':True}
     @app.get('/api/status')
     async def status(req:Request):
-        auth(req); caps={k:bool(config[k]) for k in ('power','clipboard','screen','files')}; caps['screen'] = caps['screen'] and preview_indicator is not None
+        token=auth(req)
         async with metrics_lock:
             if metrics_cache['value'] is None or clock()>=metrics_cache['expires']:
                 # The worker cannot be cancelled; finish it before releasing the
@@ -118,9 +157,10 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
             result=metrics_cache['value']
         # Authorization may have changed while a slow sample was running.
         auth(req)
+        caps={cap:permitted(token,cap) for cap in SENSITIVE_CAPABILITIES}; caps['screen']=caps['screen'] and preview_indicator is not None
         return {'metrics':result,'capabilities':caps,'launcher':list(config['launcher'])}
     def preview_session(token):
-        if not config['screen'] or preview_indicator is None: raise HTTPException(403,'Screen preview unavailable locally')
+        if not permitted(token,'screen') or preview_indicator is None: raise HTTPException(403,'Screen preview unavailable for this device')
         if not active or active['token_hash']!=digest(token) or active['revoked'].is_set() or active['closing']: raise HTTPException(403,'Active controller session required')
         return active
     async def stop_preview(session):
@@ -142,7 +182,7 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
                         await asyncio.to_thread(preview_indicator.hide)
                     finally: raise
                 except Exception: raise HTTPException(503,'Screen preview indicator unavailable')
-                if active is not session or session['revoked'].is_set() or session['closing'] or not valid(token):
+                if active is not session or session['revoked'].is_set() or session['closing'] or not permitted(token,'screen'):
                     await asyncio.to_thread(preview_indicator.hide)
                     raise HTTPException(403,'Controller session ended')
                 session['preview']=True
@@ -172,7 +212,7 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
                 session['preview']=False
                 await asyncio.to_thread(preview_indicator.hide)
                 raise HTTPException(503,'Screen capture failed')
-            if active is not session or session['revoked'].is_set() or session['closing'] or not valid(token): raise HTTPException(403,'Controller session ended')
+            if active is not session or session['revoked'].is_set() or session['closing'] or not permitted(token,'screen'): raise HTTPException(403,'Controller session ended')
             if not preview_indicator.is_visible():
                 session['preview']=False
                 await asyncio.to_thread(preview_indicator.hide)
@@ -197,7 +237,7 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
         return p
     @app.get('/api/files')
     async def files(req:Request):
-        auth(req); return [p.name for p in filedir().iterdir() if not p.name.startswith('.') and not is_reparse(p) and p.is_file()]
+        require_capability(req,'files'); return [p.name for p in filedir().iterdir() if not p.name.startswith('.') and not is_reparse(p) and p.is_file()]
     def transfer_usage(directory):
         total=0
         with os.scandir(directory) as entries:
@@ -209,10 +249,10 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
         return total
     @app.put('/api/files/{name}')
     async def upload(name:str,req:Request):
-        auth(req); p=filename(name)
+        require_capability(req,'files'); p=filename(name)
         if upload_lock.locked(): raise HTTPException(429,'Another upload is in progress')
         async with upload_lock:
-            auth(req)
+            require_capability(req,'files')
             if p.exists(): raise HTTPException(409,'File already exists')
             existing=transfer_usage(p.parent); total=0
             if existing>MAX_TRANSFER_TOTAL: raise HTTPException(413,'Transfer folder quota exceeded')
@@ -226,29 +266,29 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
                         try: chunk=await asyncio.wait_for(anext(stream),timeout=min(UPLOAD_IDLE_TIMEOUT,remaining))
                         except StopAsyncIteration: break
                         except asyncio.TimeoutError: raise HTTPException(408,'Upload timed out')
-                        auth(req)
+                        require_capability(req,'files')
                         total+=len(chunk)
                         if total>MAX_FILE: raise HTTPException(413,'25 MiB limit')
                         if existing+total>MAX_TRANSFER_TOTAL: raise HTTPException(413,'Transfer folder quota exceeded')
                         f.write(chunk)
                 if loop.time()>=deadline: raise HTTPException(408,'Upload timed out')
-                auth(req)
+                require_capability(req,'files')
                 try: os.link(tmp,p)
                 except FileExistsError: raise HTTPException(409,'File already exists')
             finally: tmp.unlink(missing_ok=True)
         return {'ok':True}
     @app.get('/api/files/{name}')
     async def download(name:str,req:Request):
-        token=auth(req); p=filename(name)
+        token=require_capability(req,'files'); p=filename(name)
         if not p.is_file(): raise HTTPException(404)
-        return AuthorizedFileResponse(p,filename=p.name,media_type='application/octet-stream',authorized=lambda:valid(token))
+        return AuthorizedFileResponse(p,filename=p.name,media_type='application/octet-stream',authorized=lambda:permitted(token,'files'))
     def num(value,limit):
         if type(value) not in (int,float) or not math.isfinite(value) or abs(value)>limit: raise ValueError('Invalid numeric input')
         return value
     def text(value,limit=4000):
         if not isinstance(value,str) or len(value)>limit: raise ValueError('Invalid text')
         return value
-    def dispatch(msg):
+    def dispatch(msg,token):
         t=msg.get('type')
         if t=='move': adapter.move(num(msg.get('x'),500),num(msg.get('y'),500))
         elif t=='click':
@@ -263,32 +303,38 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
             keys=msg.get('keys')
             if not isinstance(keys,list) or not 1<=len(keys)<=4 or any(not isinstance(k,str) or len(k)>30 for k in keys): raise ValueError('Invalid chord')
             adapter.chord(keys)
-        elif t=='text': adapter.text(text(msg.get('text')))
+        elif t=='text':
+            request_id=msg.get('request_id')
+            if request_id is not None and (type(request_id) is not int or not 1<=request_id<=9007199254740991): raise ValueError('Invalid text request')
+            value=text(msg.get('text'))
+            try: adapter.text(value)
+            except Exception: raise OSError('Text input failed') from None
+            if request_id is not None: return {'type':'text_ack','request_id':request_id}
         elif t=='release': adapter.release()
-        elif t=='clipboard_set' and config['clipboard']: adapter.clipboard(text(msg.get('text'),20000))
-        elif t=='clipboard_get' and config['clipboard']: return {'type':'clipboard','text':adapter.clipboard()}
+        elif t=='clipboard_set' and permitted(token,'clipboard'): adapter.clipboard(text(msg.get('text'),20000))
+        elif t=='clipboard_get' and permitted(token,'clipboard'): return {'type':'clipboard','text':adapter.clipboard()}
         elif t=='launch' and msg.get('name') in config['launcher']: adapter.launch(config['launcher'][msg['name']])
         elif t=='ping': return {'type':'pong','id':msg.get('id')}
         else: raise ValueError('Unsupported or disabled command')
     async def ws_session(w:WebSocket):
         nonlocal active, cleanup_required
-        await w.accept(); owns=False; pending=None; session=None
+        await w.accept(); owns=False; session=None
         try:
             raw=await asyncio.wait_for(w.receive_text(),5)
-            if len(raw.encode('utf-8'))>MAX_AUTH_MESSAGE: await w.close(code=1009); return
+            if len(raw.encode('utf-8'))>MAX_AUTH_MESSAGE: await w.close(code=1009,reason='too_large'); return
             first=json.loads(raw)
             token=first.get('token') if isinstance(first,dict) else None
-            if not valid(token): await w.close(code=1008); return
+            if not valid(token): await w.close(code=1008,reason='auth'); return
             async with guard:
-                if control_paused: await w.close(code=1013); return
-                if not valid(token): await w.close(code=1008); return
-                if active is not None: await w.close(code=1013); return
+                if control_paused: await w.close(code=1013,reason='paused'); return
+                if not valid(token): await w.close(code=1008,reason='auth'); return
+                if active is not None: await w.close(code=1013,reason='busy'); return
                 if cleanup_required:
                     try: adapter.release()
                     except Exception:
-                        await w.close(code=1011); return
+                        await w.close(code=1011,reason='cleanup_failed'); return
                     cleanup_required=False
-                session={'token_hash':digest(token),'revoked':asyncio.Event(),'stopped':asyncio.Event(),'preview':False,'closing':False}
+                session={'token_hash':digest(token),'revoked':asyncio.Event(),'stopped':asyncio.Event(),'preview':False,'closing':False,'pending_power':None}
                 active=session; owns=True
             await w.send_json({'type':'ready'}); times=deque()
             while True:
@@ -296,40 +342,49 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
                 revoked=asyncio.create_task(session['revoked'].wait())
                 try:
                     done,_=await asyncio.wait((receive,revoked),timeout=20,return_when=asyncio.FIRST_COMPLETED)
-                    if revoked in done: await w.close(code=1008); return
+                    if revoked in done: await w.close(code=1008,reason='revoked'); return
                     if receive not in done: raise asyncio.TimeoutError
                     raw=receive.result()
                 finally:
                     for task in (receive,revoked):
                         if not task.done(): task.cancel()
                     await asyncio.gather(receive,revoked,return_exceptions=True)
-                if not valid(token): await w.close(code=1008); return
-                if len(raw)>100000: await w.close(code=1009); return
+                if not valid(token): await w.close(code=1008,reason='auth'); return
+                if len(raw)>100000: await w.close(code=1009,reason='too_large'); return
                 now=clock()
                 while times and now-times[0]>1: times.popleft()
-                if len(times)>=150: await w.close(code=1008); return
+                if len(times)>=150: await w.close(code=1008,reason='rate_limited'); return
                 times.append(now)
+                msg=None
                 try:
                     msg=json.loads(raw)
                     if not isinstance(msg,dict): raise ValueError('Invalid command')
                     if msg.get('type')=='power_prepare':
                         action=msg.get('action')
-                        if not config['power'] or action not in ('lock','sleep','shutdown','restart'): raise ValueError('Power disabled or invalid')
-                        pending=(action,secrets.token_urlsafe(18),now+15)
-                        await w.send_json({'type':'power_confirm','action':action,'nonce':pending[1]}); continue
+                        if not permitted(token,'power') or action not in ('lock','sleep','shutdown','restart'): raise ValueError('Power disabled or invalid')
+                        session['pending_power']=(action,secrets.token_urlsafe(18),now+15)
+                        await w.send_json({'type':'power_confirm','action':action,'nonce':session['pending_power'][1]}); continue
                     if msg.get('type')=='power_commit':
-                        p=pending; pending=None
-                        if not p or now>p[2] or msg.get('nonce')!=p[1]: raise ValueError('Expired confirmation')
+                        p=session['pending_power']; session['pending_power']=None
+                        if not p or now>p[2] or msg.get('nonce')!=p[1] or not permitted(token,'power'): raise ValueError('Expired confirmation or power disabled')
                         adapter.release(); adapter.power(p[0]); continue
-                    result=dispatch(msg)
+                    result=dispatch(msg,token)
                     if result: await w.send_json(result)
                 except OSError as exc:
-                    if msg.get('type') in ('keys','hold','release'):
+                    if isinstance(msg,dict) and msg.get('type') in ('keys','hold','release'):
                         await w.send_json({'type':'error','message':'Input error; connection stopped for safety'})
                         break
-                    await w.send_json({'type':'error','message':str(exc)[:160]})
+                    is_text=isinstance(msg,dict) and msg.get('type')=='text'
+                    error={'type':'error','message':'Text may be partially sent; check the PC before retrying' if is_text else str(exc)[:160]}
+                    request_id=msg.get('request_id') if is_text else None
+                    if type(request_id) is int and 1<=request_id<=9007199254740991: error['request_id']=request_id
+                    await w.send_json(error)
                 except (ValueError,TypeError,KeyError,AttributeError) as exc:
-                    await w.send_json({'type':'error','message':str(exc)[:160]})
+                    is_text=isinstance(msg,dict) and msg.get('type')=='text'
+                    error={'type':'error','message':'Text could not be sent; check the PC before retrying' if is_text else str(exc)[:160]}
+                    request_id=msg.get('request_id') if is_text else None
+                    if type(request_id) is int and 1<=request_id<=9007199254740991: error['request_id']=request_id
+                    await w.send_json(error)
         except (WebSocketDisconnect,asyncio.TimeoutError,ValueError,RuntimeError,KeyError): pass
         finally:
             if owns:
@@ -353,11 +408,11 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
     async def ws(w:WebSocket):
         nonlocal socket_count
         if not allowed(w.headers.get('origin')) or not allowed_host(w.headers.get('host','')):
-            await w.close(code=1008); return
+            await w.close(code=1008,reason='origin'); return
         if control_paused:
-            await w.close(code=1013); return
+            await w.close(code=1013,reason='paused'); return
         if socket_count>=MAX_SOCKET_CONNECTIONS:
-            await w.close(code=1013); return
+            await w.close(code=1013,reason='connection_limit'); return
         socket_count+=1
         try: await ws_session(w)
         finally: socket_count-=1

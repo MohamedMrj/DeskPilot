@@ -5,3 +5,5 @@
 The protocol is not yet transport-independent or independently security-reviewed. See SECURITY.md for trust boundaries and CONNECTIVITY.md for the proposed proxy topology.
 
 Monitoring samples are cached in memory for four seconds and concurrent status requests share one sample; the frontend requests status roughly every five seconds while the PC tab is active. No background GPU sampling is scheduled when there are no requests.
+
+Sensitive operations require both a local `config.json` capability switch and a per-device grant in `devices.json`. Grants default to false, including for legacy records, and are managed through the local tray. The device identifier is a token hash and is not shown in the menu. Headless mode currently has no grant-management interface.

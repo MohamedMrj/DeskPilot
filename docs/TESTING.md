@@ -20,4 +20,12 @@ In-process tests use shortened deadlines to verify idle and total upload timeout
 
 Download tests verify authorization loss before headers and during an ASGI stream, prevent server pathsend bypass, and check a byte-range response. They do not measure already-buffered network bytes or verify browser handling of an interrupted download.
 
-If Node.js is already available, run `node --test tests/frontend/gesture.test.cjs` for simulated pointer cancellation, lost capture during drag and an early first tap. These tests are separate from pytest and do not require Node to run the application. They do not replace physical touch testing.
+`tests/test_live_loopback.py` starts Uvicorn on an ephemeral loopback port and checks HTTP pairing, a real WebSocket ping, mock held-input release and revocation. It does not send actual Windows input or test TLS, Tailscale or an iPhone. Frontend simulations can be run together with `node --test tests/frontend/*.test.cjs`; they include RTT tracking and disabled power controls.
+
+Tray tests simulate device-list rendering, name sanitization and individual revocation, including behavior when the selected device owns the active socket. They do not operate the real Windows tray menu or show notifications.
+
+Text-entry simulations cover draft acknowledgement, invalid and failed sends, uncertain delivery, draft changes during send, empty-field deletion, composition ordering, live buffering, ambiguous replacement, paste and length limits. A real loopback WebSocket test uses a fake adapter for text acknowledgement and Backspace. These do not replace physical iPhone tests of native keyboard deletion, autocorrect, dictation, selection or non-English text. The adapter acknowledgement does not verify the focused Windows application's contents.
+
+Per-device permission tests cover default denial, legacy records, the global switch, local grant persistence and save failure, isolation, removal during file upload/download and screen capture, and invalidation of pending power confirmations. Tray grant actions are simulated; physical Windows UI and iPhone behavior remain unverified.
+
+If Node.js is already available, run `node --test tests/frontend/gesture.test.cjs` for simulated pointer cancellation, lost capture during drag, an early first tap, movement-before-click and drag ordering, failed movement handling, and scroll direction. These tests are separate from pytest and do not require Node to run the application. They do not replace physical touch testing.

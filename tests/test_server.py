@@ -21,6 +21,21 @@ def env(tmp_path):
 def pair(app,c):
     r=c.post('/api/pair',json={'name':'iPhone','code':app.state.pairing['code']},headers={'Origin':ORIGIN}); assert r.status_code==200,r.text; return r.json()['token']
 
+def grant(app,client,token,*capabilities):
+    import asyncio,hashlib
+    key=hashlib.sha256(token.encode()).hexdigest()
+    for capability in capabilities:
+        if client.portal: client.portal.call(app.state.set_device_capability,key,capability,True)
+        else: asyncio.run(app.state.set_device_capability(key,capability,True))
+
+@pytest.mark.parametrize('capability',['power','clipboard','screen','files'])
+@pytest.mark.parametrize('invalid',['false',1,None])
+def test_sensitive_capability_configuration_requires_json_boolean(tmp_path,capability,invalid):
+    config={capability:invalid}; path=tmp_path/'config.json'
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError,match=capability): create_app(Fake(),tmp_path,{ORIGIN})
+    assert json.loads(path.read_text())==config
+
 def test_auth_and_origin(env):
     a,c,f,p=env
     assert c.get('/api/status').status_code==401
@@ -56,6 +71,42 @@ def test_keyboard_chord_limit_and_function_key(env):
     assert ('chord',['ctrl','alt','shift','f12']) in f.events
     assert not any(e[0]=='chord' and len(e[1])>4 for e in f.events)
 
+def test_text_acknowledgement_and_validation(env):
+    a,c,f,p=env; t=pair(a,c)
+    with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+        w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
+        w.send_json({'type':'text','text':'Hello åäö مرحبا','request_id':1})
+        assert w.receive_json()=={'type':'text_ack','request_id':1}
+        w.send_json({'type':'text','text':'x'*4001,'request_id':2})
+        error=w.receive_json(); assert error['type']=='error' and error['request_id']==2
+        w.send_json({'type':'text','text':'not sent','request_id':True})
+        assert w.receive_json()['type']=='error'
+        w.send_json({'type':'text','text':'legacy'})
+        w.send_json({'type':'ping','id':3}); assert w.receive_json()['id']==3
+    assert ('text','Hello åäö مرحبا') in f.events and ('text','legacy') in f.events
+    assert ('text','not sent') not in f.events
+
+def test_invalid_command_json_does_not_break_session(env):
+    a,c,f,p=env;t=pair(a,c)
+    with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+        w.send_json({'token':t});w.receive_json()
+        w.send_text('{');assert w.receive_json()['type']=='error'
+        w.send_json([]);assert w.receive_json()['type']=='error'
+        w.send_json({'type':'ping','id':5});assert w.receive_json()['id']==5
+
+def test_text_failure_reports_request_without_exposing_contents(tmp_path):
+    class FailedText(Fake):
+        def text(self,value): raise Exception('private typed contents')
+    app=create_app(FailedText(),tmp_path,{ORIGIN})
+    with TestClient(app,base_url=ORIGIN) as client:
+        token=pair(app,client)
+        with client.websocket_connect('/ws',headers={'Origin':ORIGIN}) as ws:
+            ws.send_json({'token':token});ws.receive_json()
+            ws.send_json({'type':'text','text':'private typed contents','request_id':9})
+            error=ws.receive_json()
+            assert error['type']=='error' and error['request_id']==9
+            assert 'private typed contents' not in json.dumps(error)
+
 def test_websocket_rejects_bad_host_and_oversized_auth(tmp_path):
     f=Fake(); a=create_app(f,tmp_path,{ORIGIN})
     with TestClient(a,base_url=ORIGIN) as c:
@@ -82,7 +133,7 @@ def test_websocket_connection_limit_releases_slots(tmp_path):
                 stack.enter_context(c.websocket_connect('/ws',headers={'Origin':ORIGIN}))
             with pytest.raises(WebSocketDisconnect) as closed:
                 with c.websocket_connect('/ws',headers={'Origin':ORIGIN}): pass
-            assert closed.value.code==1013
+            assert closed.value.code==1013 and closed.value.reason=='connection_limit'
         t=pair(a,c)
         with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
             w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
@@ -145,6 +196,7 @@ def test_token_expiry_denies_http_and_closes_active_socket(tmp_path):
 
 def test_file_and_power(tmp_path):
     (tmp_path/'config.json').write_text(json.dumps({'files':True,'power':True}));f=Fake();a=create_app(f,tmp_path,{ORIGIN});c=TestClient(a,base_url=ORIGIN);t=pair(a,c);h={'Authorization':'Bearer '+t}
+    grant(a,c,t,'files','power')
     assert c.put('/api/files/CON.txt',headers=h,content=b'a').status_code==400
     assert c.put('/api/files/example.txt',headers=h,content=b'hello').status_code==200
     assert c.put('/api/files/example.txt',headers=h,content=b'overwrite').status_code==409
@@ -171,6 +223,7 @@ def test_file_transfer_rejects_linked_transfer_directory(tmp_path):
         a=create_app(Fake(),root,{ORIGIN})
         with TestClient(a,base_url=ORIGIN) as c:
             t=pair(a,c); headers={'Authorization':'Bearer '+t}
+            grant(a,c,t,'files')
             assert c.get('/api/files',headers=headers).status_code==403
             assert c.get('/api/files/private.txt',headers=headers).status_code==403
             assert c.put('/api/files/new.txt',headers=headers,content=b'no').status_code==403
@@ -181,7 +234,7 @@ def test_file_transfer_rejects_linked_transfer_directory(tmp_path):
 
 def test_static(env):
     a,c,f,p=env
-    assert c.get('/').status_code==200 and c.get('/manifest.webmanifest').status_code==200 and c.get('/app.js').status_code==200
+    assert c.get('/').status_code==200 and c.get('/manifest.webmanifest').status_code==200 and c.get('/app.js').status_code==200 and c.get('/text_input.js').status_code==200
 
 def test_status_metrics_are_shared_and_refresh_after_cache_expiry(tmp_path,monkeypatch):
     import deskpilot.server as server
@@ -266,7 +319,7 @@ def test_pause_disconnects_releases_and_blocks_reconnect_until_resume(tmp_path):
         assert c.get('/api/status',headers=headers).status_code==200
         with pytest.raises(WebSocketDisconnect) as closed:
             with c.websocket_connect('/ws',headers={'Origin':ORIGIN}): pass
-        assert closed.value.code==1013
+        assert closed.value.code==1013 and closed.value.reason=='paused'
         c.portal.call(a.state.resume_control)
         with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
             w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
@@ -307,6 +360,98 @@ def test_unpair_other_device_preserves_active_session_and_reconnect(tmp_path):
         with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
             w.send_json({'token':first}); assert w.receive_json()['type']=='ready'
 
+def test_local_device_list_and_individual_revocation(tmp_path):
+    import time
+    fake=Fake(); app=create_app(fake,tmp_path,{ORIGIN})
+    with TestClient(app,base_url=ORIGIN) as client:
+        first=pair(app,client)
+        app.state.pairing.update(code='123456',until=time.monotonic()+300)
+        response=client.post('/api/pair',headers={'Origin':ORIGIN},json={'name':'Second device','code':'123456'})
+        second=response.json()['token']
+        devices=client.portal.call(app.state.list_devices)
+        assert [name for _,name,_ in devices]==['iPhone','Second device']
+        assert all(first not in key and second not in key for key,_,_ in devices)
+        with client.websocket_connect('/ws',headers={'Origin':ORIGIN}) as ws:
+            ws.send_json({'token':second}); assert ws.receive_json()['type']=='ready'
+            client.portal.call(app.state.revoke_devices,devices[0][0])
+            ws.send_json({'type':'ping','id':1}); assert ws.receive_json()['id']==1
+            ws.send_json({'type':'hold','button':'left','down':True})
+            ws.send_json({'type':'ping','id':2}); assert ws.receive_json()['id']==2
+            client.portal.call(app.state.revoke_devices,devices[1][0])
+            assert ('release',) in fake.events
+            with pytest.raises(WebSocketDisconnect): ws.receive_json()
+        assert client.get('/api/status',headers={'Authorization':'Bearer '+first}).status_code==401
+        assert client.get('/api/status',headers={'Authorization':'Bearer '+second}).status_code==401
+
+
+def test_sensitive_permissions_are_per_device_and_power_commit_rechecks(tmp_path):
+    import time
+    (tmp_path/'config.json').write_text(json.dumps({cap:True for cap in ('power','clipboard','screen','files')}))
+    fake=Fake(); app=create_app(fake,tmp_path,{ORIGIN})
+    with TestClient(app,base_url=ORIGIN) as client:
+        first=pair(app,client); app.state.pairing.update(code='123456',until=time.monotonic()+300)
+        second=client.post('/api/pair',headers={'Origin':ORIGIN},json={'name':'other','code':'123456'}).json()['token']
+        first_headers={'Authorization':'Bearer '+first}; second_headers={'Authorization':'Bearer '+second}
+        assert not any(client.get('/api/status',headers=first_headers).json()['capabilities'].values())
+        assert client.get('/api/files',headers=first_headers).status_code==403
+        with client.websocket_connect('/ws',headers={'Origin':ORIGIN}) as ws:
+            ws.send_json({'token':first}); assert ws.receive_json()['type']=='ready'
+            ws.send_json({'type':'clipboard_get'}); assert ws.receive_json()['type']=='error'
+            ws.send_json({'type':'power_prepare','action':'lock'}); assert ws.receive_json()['type']=='error'
+            grant(app,client,first,'files','clipboard','power')
+            assert client.get('/api/files',headers=first_headers).status_code==200
+            assert client.get('/api/files',headers=second_headers).status_code==403
+            ws.send_json({'type':'clipboard_set','text':'test'}); ws.send_json({'type':'power_prepare','action':'lock'})
+            prepared=ws.receive_json(); assert prepared['type']=='power_confirm'
+            key=next(key for key,name,_ in client.portal.call(app.state.list_devices) if name=='iPhone')
+            client.portal.call(app.state.set_device_capability,key,'power',False)
+            client.portal.call(app.state.set_device_capability,key,'power',True)
+            ws.send_json({'type':'power_commit','nonce':prepared['nonce']})
+            assert ws.receive_json()['type']=='error'
+        assert ('clipboard','test') in fake.events
+        assert not any(event[0]=='power' for event in fake.events)
+        assert not any(client.get('/api/status',headers=second_headers).json()['capabilities'].values())
+
+
+def test_legacy_device_has_no_sensitive_permissions_and_local_grants_persist(tmp_path):
+    import hashlib,time
+    (tmp_path/'config.json').write_text(json.dumps({'files':True}))
+    token='legacy-token'; key=hashlib.sha256(token.encode()).hexdigest()
+    (tmp_path/'devices.json').write_text(json.dumps({key:{'name':'legacy','created':time.time()}}))
+    app=create_app(Fake(),tmp_path,{ORIGIN})
+    with TestClient(app,base_url=ORIGIN) as client:
+        headers={'Authorization':'Bearer '+token}
+        assert client.get('/api/files',headers=headers).status_code==403
+        client.portal.call(app.state.set_device_capability,key,'files',True)
+        assert client.get('/api/files',headers=headers).status_code==200
+    restarted=create_app(Fake(),tmp_path,{ORIGIN})
+    with TestClient(restarted,base_url=ORIGIN) as client:
+        assert client.get('/api/files',headers={'Authorization':'Bearer '+token}).status_code==200
+
+
+def test_per_device_grant_cannot_override_local_capability_switch(tmp_path):
+    app=create_app(Fake(),tmp_path,{ORIGIN})
+    with TestClient(app,base_url=ORIGIN) as client:
+        token=pair(app,client); headers={'Authorization':'Bearer '+token}
+        grant(app,client,token,'files','power','clipboard','screen')
+        assert not any(client.get('/api/status',headers=headers).json()['capabilities'].values())
+        assert client.get('/api/files',headers=headers).status_code==403
+        assert client.post('/api/device-permissions',headers=headers,json={'files':True}).status_code in (404,405)
+
+
+def test_failed_permission_save_restores_previous_grant(tmp_path,monkeypatch):
+    from pathlib import Path
+    (tmp_path/'config.json').write_text(json.dumps({'files':True}))
+    app=create_app(Fake(),tmp_path,{ORIGIN})
+    with TestClient(app,base_url=ORIGIN) as client:
+        token=pair(app,client); key=client.portal.call(app.state.list_devices)[0][0]
+        def fail_replace(self,target): raise OSError('simulated save failure')
+        monkeypatch.setattr(Path,'replace',fail_replace)
+        with pytest.raises(OSError): client.portal.call(app.state.set_device_capability,key,'files',True)
+        assert client.get('/api/files',headers={'Authorization':'Bearer '+token}).status_code==403
+        assert not client.portal.call(app.state.list_devices)[0][2]['files']
+
+
 class FakeIndicator:
     def __init__(self):
         import threading
@@ -328,6 +473,7 @@ def test_screen_requires_enabled_indicator_active_session_and_explicit_start(tmp
     f=ScreenFake(); indicator=FakeIndicator(); a=create_app(f,tmp_path,{ORIGIN},preview_indicator=indicator)
     with TestClient(a,base_url=ORIGIN) as c:
         first=pair(a,c); a.state.pairing.update(code='123456',until=time.monotonic()+300); second=pair(a,c)
+        grant(a,c,first,'screen')
         h={'Authorization':'Bearer '+first}; other={'Authorization':'Bearer '+second}
         assert c.get('/api/screen',headers=h).status_code==403
         assert c.post('/api/screen/start',headers=h).status_code==403
@@ -352,6 +498,7 @@ def test_screen_fails_closed_when_disabled_or_indicator_fails(tmp_path):
     f=ScreenFake(); indicator=FakeIndicator(); a=create_app(f,tmp_path,{ORIGIN},preview_indicator=indicator)
     with TestClient(a,base_url=ORIGIN) as c:
         t=pair(a,c); h={'Authorization':'Bearer '+t}
+        grant(a,c,t,'screen')
         with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
             w.send_json({'token':t}); w.receive_json()
             assert c.post('/api/screen/start',headers=h).status_code==403
@@ -371,6 +518,7 @@ def test_screen_revocation_stops_preview(tmp_path):
     f=ScreenFake(); indicator=FakeIndicator(); a=create_app(f,tmp_path,{ORIGIN},preview_indicator=indicator)
     with TestClient(a,base_url=ORIGIN) as c:
         t=pair(a,c); h={'Authorization':'Bearer '+t}
+        grant(a,c,t,'screen')
         with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
             w.send_json({'token':t}); w.receive_json()
             assert c.post('/api/screen/start',headers=h).status_code==200
@@ -390,6 +538,7 @@ def test_screen_in_flight_revocation_discards_frame_and_keeps_indicator(tmp_path
     f=SlowScreen(); indicator=FakeIndicator(); a=create_app(f,tmp_path,{ORIGIN},preview_indicator=indicator)
     with TestClient(a,base_url=ORIGIN) as c:
         t=pair(a,c); h={'Authorization':'Bearer '+t}
+        grant(a,c,t,'screen')
         with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
             w.send_json({'token':t}); w.receive_json()
             assert c.post('/api/screen/start',headers=h).status_code==200
@@ -409,3 +558,51 @@ def test_screen_in_flight_revocation_discards_frame_and_keeps_indicator(tmp_path
             assert result['screen'].status_code==403
             assert result['unpair'].status_code==200
             assert not indicator.visible
+
+def test_removing_screen_permission_discards_in_flight_capture(tmp_path):
+    import threading
+    entered=threading.Event(); finish=threading.Event(); result={}
+    class SlowScreen(ScreenFake):
+        def screenshot(self):
+            entered.set()
+            if not finish.wait(5): raise RuntimeError('test capture timed out')
+            return b'private image'
+    (tmp_path/'config.json').write_text(json.dumps({'screen':True}))
+    indicator=FakeIndicator(); app=create_app(SlowScreen(),tmp_path,{ORIGIN},preview_indicator=indicator)
+    with TestClient(app,base_url=ORIGIN) as client:
+        token=pair(app,client); headers={'Authorization':'Bearer '+token}; grant(app,client,token,'screen')
+        key=client.portal.call(app.state.list_devices)[0][0]
+        with client.websocket_connect('/ws',headers={'Origin':ORIGIN}) as ws:
+            ws.send_json({'token':token}); ws.receive_json()
+            assert client.post('/api/screen/start',headers=headers).status_code==200
+            worker=threading.Thread(target=lambda:result.update(screen=client.get('/api/screen',headers=headers)))
+            worker.start()
+            try:
+                assert entered.wait(2)
+                disable=threading.Thread(target=lambda:client.portal.call(app.state.set_device_capability,key,'screen',False))
+                disable.start()
+                # Wait until the grant has changed; indicator remains until capture ends.
+                import time
+                for _ in range(100):
+                    if not client.portal.call(app.state.list_devices)[0][2]['screen']: break
+                    time.sleep(.005)
+                assert not client.portal.call(app.state.list_devices)[0][2]['screen']
+                assert indicator.visible
+            finally:
+                finish.set(); worker.join(5)
+                if 'disable' in locals(): disable.join(5)
+            assert result['screen'].status_code==403
+            assert not indicator.visible
+
+
+def test_second_controller_is_rejected_with_busy_reason(tmp_path):
+    f=Fake(); a=create_app(f,tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        t=pair(a,c)
+        with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as first:
+            first.send_json({'token':t}); assert first.receive_json()['type']=='ready'
+            with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as second:
+                second.send_json({'token':t})
+                with pytest.raises(WebSocketDisconnect) as closed: second.receive_json()
+                assert closed.value.code==1013 and closed.value.reason=='busy'
+            first.send_json({'type':'ping','id':1}); assert first.receive_json()['type']=='pong'

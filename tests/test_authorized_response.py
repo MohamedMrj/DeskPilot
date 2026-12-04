@@ -37,7 +37,8 @@ def test_download_revoked_before_headers_returns_unauthorized(tmp_path):
     assert b'private' not in b''.join(message.get('body',b'') for message in messages)
 
 
-def test_app_download_stops_when_device_is_revoked(tmp_path):
+@pytest.mark.parametrize('revocation',['device','permission'])
+def test_app_download_stops_when_authorization_is_revoked(tmp_path,revocation):
     import hashlib
     import json
     import time
@@ -48,7 +49,8 @@ def test_app_download_stops_when_device_is_revoked(tmp_path):
     folder=tmp_path/'transfers'; folder.mkdir()
     (folder/'sample.bin').write_bytes(b'a'*(64*1024)+b'b'*(64*1024)+b'c'*100)
     app=create_app(Fake(),tmp_path,{'http://localhost:8765'})
-    token='test-token'; app.state.devices[hashlib.sha256(token.encode()).hexdigest()]={'name':'test','created':time.time()}
+    token='test-token'; key=hashlib.sha256(token.encode()).hexdigest()
+    app.state.devices[key]={'name':'test','created':time.time(),'capabilities':{'files':True}}
     scope={'type':'http','method':'GET','path':'/api/files/sample.bin','raw_path':b'/api/files/sample.bin',
            'query_string':b'', 'scheme':'http','server':('localhost',8765),'client':('127.0.0.1',1234),
            'headers':[(b'host',b'localhost:8765'),(b'authorization',b'Bearer test-token')],
@@ -61,7 +63,8 @@ def test_app_download_stops_when_device_is_revoked(tmp_path):
         messages.append(message)
         if first and message['type']=='http.response.body' and message.get('body'):
             first=False
-            await app.state.revoke_devices()
+            if revocation=='device': await app.state.revoke_devices()
+            else: await app.state.set_device_capability(key,'files',False)
     async def run():
         with pytest.raises(DownloadAuthorizationLost): await app(scope,receive,send)
     asyncio.run(run())

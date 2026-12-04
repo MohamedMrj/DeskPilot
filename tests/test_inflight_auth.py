@@ -14,9 +14,12 @@ class Fake:
 
 
 async def pair(app,client):
+    import hashlib
     response=await client.post('/api/pair',headers={'Origin':ORIGIN},json={'name':'test','code':app.state.pairing['code']})
     assert response.status_code==200
-    return {'Authorization':'Bearer '+response.json()['token']}
+    token=response.json()['token']
+    await app.state.set_device_capability(hashlib.sha256(token.encode()).hexdigest(),'files',True)
+    return {'Authorization':'Bearer '+token}
 
 
 def test_revoking_during_upload_removes_partial_file(tmp_path):
@@ -38,6 +41,29 @@ def test_revoking_during_upload_removes_partial_file(tmp_path):
             finally: resume.set()
             response=await asyncio.wait_for(upload,2)
             assert response.status_code==401
+            assert list((tmp_path/'transfers').iterdir())==[]
+    asyncio.run(scenario())
+
+
+def test_removing_file_permission_during_upload_removes_partial_file(tmp_path):
+    import hashlib
+    (tmp_path/'config.json').write_text(json.dumps({'files':True}))
+    app=create_app(Fake(),tmp_path,{ORIGIN})
+    async def scenario():
+        entered=asyncio.Event(); resume=asyncio.Event()
+        async def chunks():
+            yield b'first'
+            entered.set()
+            await resume.wait()
+            yield b'second'
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url=ORIGIN) as client:
+            headers=await pair(app,client); token=headers['Authorization'].removeprefix('Bearer ')
+            upload=asyncio.create_task(client.put('/api/files/test.txt',headers=headers,content=chunks()))
+            try:
+                await asyncio.wait_for(entered.wait(),2)
+                await app.state.set_device_capability(hashlib.sha256(token.encode()).hexdigest(),'files',False)
+            finally: resume.set()
+            assert (await asyncio.wait_for(upload,2)).status_code==403
             assert list((tmp_path/'transfers').iterdir())==[]
     asyncio.run(scenario())
 

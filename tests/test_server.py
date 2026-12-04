@@ -149,6 +149,8 @@ def test_file_and_power(tmp_path):
     assert c.put('/api/files/example.txt',headers=h,content=b'hello').status_code==200
     assert c.put('/api/files/example.txt',headers=h,content=b'overwrite').status_code==409
     assert c.get('/api/files/example.txt',headers=h).content==b'hello'
+    partial=c.get('/api/files/example.txt',headers={**h,'Range':'bytes=1-3'})
+    assert partial.status_code==206 and partial.content==b'ell'
     with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
         w.send_json({'token':t});w.receive_json();w.send_json({'type':'power_commit','nonce':'fake'});assert w.receive_json()['type']=='error'
         w.send_json({'type':'power_prepare','action':'lock'});m=w.receive_json();w.send_json({'type':'power_commit','nonce':m['nonce']});w.send_json({'type':'ping'});w.receive_json();assert ('power','lock') in f.events

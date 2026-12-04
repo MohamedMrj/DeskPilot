@@ -1,11 +1,13 @@
 import asyncio, hashlib, hmac, json, math, os, re, secrets, stat, time
+import anyio
 from pathlib import Path
 from collections import deque
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .core import metrics
+from .authorized_response import AuthorizedFileResponse
 
 WEB=Path(__file__).parent/'web'
 MAX_FILE=25*1024*1024
@@ -237,9 +239,9 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
         return {'ok':True}
     @app.get('/api/files/{name}')
     async def download(name:str,req:Request):
-        auth(req); p=filename(name)
+        token=auth(req); p=filename(name)
         if not p.is_file(): raise HTTPException(404)
-        return FileResponse(p,filename=p.name,media_type='application/octet-stream')
+        return AuthorizedFileResponse(p,filename=p.name,media_type='application/octet-stream',authorized=lambda:valid(token))
     def num(value,limit):
         if type(value) not in (int,float) or not math.isfinite(value) or abs(value)>limit: raise ValueError('Invalid numeric input')
         return value
@@ -332,17 +334,19 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
         finally:
             if owns:
                 session['closing']=True
-                try:
+                # Socket cancellation must not interrupt local input/preview cleanup.
+                with anyio.CancelScope(shield=True):
                     try:
-                        adapter.release()
-                        cleanup_required=False
-                    except Exception:
-                        cleanup_required=True
-                finally:
-                    try: await stop_preview(session)
+                        try:
+                            adapter.release()
+                            cleanup_required=False
+                        except Exception:
+                            cleanup_required=True
                     finally:
-                        active=None
-                        session['stopped'].set()
+                        try: await stop_preview(session)
+                        finally:
+                            active=None
+                            session['stopped'].set()
             try: await w.close()
             except RuntimeError: pass
     @app.websocket('/ws')

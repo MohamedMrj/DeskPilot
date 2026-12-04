@@ -18,8 +18,10 @@ The latest suite is 29 passed with one existing warning. Tests now simulate priv
 
 Launcher HTTPS origins are validated and canonicalized by `canonical_https_origin` before building the allowlist and QR URL. Latest suite: 54 passed with one existing warning; real TLS, proxy and phone validation remain outstanding.
 
-Authorization is rechecked during uploads and after hardware sampling; tests cover revocation while each is in progress. Latest suite: 56 passed, one existing warning. Already-started file downloads are not cancelled by revocation, and path races/quotas remain open.
+Authorization is rechecked during uploads and after hardware sampling; tests cover revocation while each is in progress. Path races remain open.
 
-Upload limits now include a 250 MiB snapshot-based folder quota and one active upload. Local filesystem races and downloads already streaming on revocation remain open. The quota does not remove existing files.
+Upload limits now include a 250 MiB snapshot-based folder quota and one active upload. Local filesystem races remain open. The quota does not remove existing files.
 
-Uploads now have 15-second idle and 120-second total timeouts; tests cover stalled and slow uploads, cleanup and slot reuse. Latest suite: 60 passed, one warning. Timeouts are not yet validated on mobile networks; file-path races and download cancellation remain open.
+Uploads now have 15-second idle and 120-second total timeouts; tests cover stalled and slow uploads, cleanup and slot reuse. Timeouts are not yet validated on mobile networks; file-path races remain open.
+
+Downloads now recheck authorization at each ASGI output chunk and abort if it is lost; already sent/buffered bytes cannot be recalled. Unit and in-process integration tests cover revocation and byte ranges, not real network/browser interruption. Socket teardown now shields preview/input cleanup from cancellation; the affected test passed five repeated runs. Latest suite: 63 passed, one warning. AnyIO was already installed transitively and is now explicitly declared because the application uses its cancellation shield; no packages were installed.

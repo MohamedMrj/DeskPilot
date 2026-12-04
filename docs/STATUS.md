@@ -22,11 +22,13 @@ In-process tests now cover simulated private HTTPS proxy Host and Origin handlin
 
 HTTPS origins supplied to the launcher are now validated and canonicalized before use, including lowercasing hostnames and removing default port 443. Parameterized tests cover malformed input and a normalized pairing/WebSocket flow. Latest suite: 54 passed, one existing Starlette warning. This does not validate real HTTPS or iPhone connectivity.
 
-Uploads now recheck authorization during receipt and before committing, and monitoring rechecks after sampling. Tests revoke a device during each operation and verify denial and partial-file cleanup. Latest suite: 56 passed, one existing Starlette warning. An already-streaming download is not interrupted by revocation; file transfer remains disabled pending further security work.
+Uploads now recheck authorization during receipt and before committing, and monitoring rechecks after sampling. Tests revoke a device during each operation and verify denial and partial-file cleanup. File transfer remains disabled pending further security work.
 
 Uploads now have a 250 MiB aggregate folder quota and a single concurrent upload slot, in addition to the 25 MiB per-file limit. Tests cover quota boundaries, partial-file cleanup and slot release. Latest suite: 58 passed, one existing Starlette warning. The quota uses a directory snapshot; local filesystem changes and stalled uploads still need consideration.
 
 Uploads now time out after 15 seconds without a chunk or 120 seconds total; partial files are removed and the slot released. Tests cover idle and total deadlines. Latest suite: 60 passed, one existing Starlette warning. These limits and behavior on slow mobile links remain unverified.
+
+Downloads now recheck authorization as ASGI chunks are sent and abort when access is lost; byte-range behavior and revocation are tested in process, but real network and browser behavior remain unverified. Socket teardown now shields input and preview cleanup from cancellation after an intermittent preview test failure. Latest suite: 63 passed, one existing Starlette warning; the affected preview test also passed five consecutive targeted runs.
 
 Known issues: preview indicator visibility and screen behavior require physical Windows testing; WebSocket limits need further stress testing; file quota races, filesystem races/reparse-point handling and mobile upload timeout behavior require review. Keyboard IME/live input and gyroscope are experimental; touchpad is height-capped; metric wrapping and GPU temperature label were improved but not visually verified. See SECURITY.md and ROADMAP.md.
 

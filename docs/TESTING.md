@@ -14,4 +14,6 @@ Origin validation tests cover hostname case, default and non-default ports, IP l
 
 In-process asynchronous tests revoke a device during a streaming upload and during metrics collection; they check for a 401 and removal of partial uploads. They do not prove cancellation of a download already streaming or race-safe filesystem access.
 
-Upload tests use a reduced test-only quota to exercise the exact limit, rejected partial-file cleanup and the single-upload slot. They do not test concurrent local filesystem modifications or stalled-client recovery.
+Upload tests use a reduced test-only quota to exercise the exact limit, rejected partial-file cleanup and the single-upload slot. They do not test concurrent local filesystem modifications.
+
+In-process tests use shortened deadlines to verify idle and total upload timeouts, partial-file removal and reuse of the slot. These tests do not establish suitable timeout values for a real mobile connection.

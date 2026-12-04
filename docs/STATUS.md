@@ -26,6 +26,8 @@ Uploads now recheck authorization during receipt and before committing, and moni
 
 Uploads now have a 250 MiB aggregate folder quota and a single concurrent upload slot, in addition to the 25 MiB per-file limit. Tests cover quota boundaries, partial-file cleanup and slot release. Latest suite: 58 passed, one existing Starlette warning. The quota uses a directory snapshot; local filesystem changes and stalled uploads still need consideration.
 
-Known issues: preview indicator visibility and screen behavior require physical Windows testing; WebSocket limits need further stress testing; file quota races, stalled uploads and filesystem races/reparse-point handling require review. Keyboard IME/live input and gyroscope are experimental; touchpad is height-capped; metric wrapping and GPU temperature label were improved but not visually verified. See SECURITY.md and ROADMAP.md.
+Uploads now time out after 15 seconds without a chunk or 120 seconds total; partial files are removed and the slot released. Tests cover idle and total deadlines. Latest suite: 60 passed, one existing Starlette warning. These limits and behavior on slow mobile links remain unverified.
+
+Known issues: preview indicator visibility and screen behavior require physical Windows testing; WebSocket limits need further stress testing; file quota races, filesystem races/reparse-point handling and mobile upload timeout behavior require review. Keyboard IME/live input and gyroscope are experimental; touchpad is height-capped; metric wrapping and GPU temperature label were improved but not visually verified. See SECURITY.md and ROADMAP.md.
 
 Next: continue authentication/session hardening and review remaining security blockers. Verify preview, UI and physical input on Windows and iPhone when devices are available. Private iPhone exposure is not yet approved.

@@ -104,3 +104,41 @@ def test_only_one_upload_can_run_and_slot_is_released(tmp_path):
             assert (await asyncio.wait_for(first,2)).status_code==200
             assert (await client.put('/api/files/second.txt',headers=headers,content=b'test')).status_code==200
     asyncio.run(scenario())
+
+
+def test_stalled_upload_times_out_and_releases_slot(tmp_path,monkeypatch):
+    import deskpilot.server as server
+    monkeypatch.setattr(server,'UPLOAD_IDLE_TIMEOUT',0.05)
+    monkeypatch.setattr(server,'UPLOAD_TOTAL_TIMEOUT',1)
+    (tmp_path/'config.json').write_text(json.dumps({'files':True}))
+    app=create_app(Fake(),tmp_path,{ORIGIN})
+    async def scenario():
+        async def chunks():
+            yield b'partial'
+            await asyncio.Event().wait()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url=ORIGIN) as client:
+            headers=await pair(app,client)
+            response=await asyncio.wait_for(client.put('/api/files/stalled.txt',headers=headers,content=chunks()),2)
+            assert response.status_code==408
+            assert list((tmp_path/'transfers').iterdir())==[]
+            assert (await client.put('/api/files/next.txt',headers=headers,content=b'ok')).status_code==200
+    asyncio.run(scenario())
+
+
+def test_slow_upload_hits_total_deadline_even_with_regular_chunks(tmp_path,monkeypatch):
+    import deskpilot.server as server
+    monkeypatch.setattr(server,'UPLOAD_IDLE_TIMEOUT',0.5)
+    monkeypatch.setattr(server,'UPLOAD_TOTAL_TIMEOUT',0.08)
+    (tmp_path/'config.json').write_text(json.dumps({'files':True}))
+    app=create_app(Fake(),tmp_path,{ORIGIN})
+    async def scenario():
+        async def chunks():
+            for _ in range(10):
+                yield b'x'
+                await asyncio.sleep(0.03)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url=ORIGIN) as client:
+            headers=await pair(app,client)
+            response=await asyncio.wait_for(client.put('/api/files/slow.txt',headers=headers,content=chunks()),2)
+            assert response.status_code==408
+            assert list((tmp_path/'transfers').iterdir())==[]
+    asyncio.run(scenario())

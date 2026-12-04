@@ -10,6 +10,8 @@ from .core import metrics
 WEB=Path(__file__).parent/'web'
 MAX_FILE=25*1024*1024
 MAX_TRANSFER_TOTAL=250*1024*1024
+UPLOAD_IDLE_TIMEOUT=15
+UPLOAD_TOTAL_TIMEOUT=120
 MAX_SOCKET_CONNECTIONS=8
 MAX_AUTH_MESSAGE=1024
 TOKEN_LIFETIME=30*24*60*60
@@ -215,12 +217,19 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
             tmp=p.parent/('.'+secrets.token_hex(16)+'.part')
             try:
                 with tmp.open('xb') as f:
-                    async for chunk in req.stream():
+                    stream=req.stream(); loop=asyncio.get_running_loop(); deadline=loop.time()+UPLOAD_TOTAL_TIMEOUT
+                    while True:
+                        remaining=deadline-loop.time()
+                        if remaining<=0: raise HTTPException(408,'Upload timed out')
+                        try: chunk=await asyncio.wait_for(anext(stream),timeout=min(UPLOAD_IDLE_TIMEOUT,remaining))
+                        except StopAsyncIteration: break
+                        except asyncio.TimeoutError: raise HTTPException(408,'Upload timed out')
                         auth(req)
                         total+=len(chunk)
                         if total>MAX_FILE: raise HTTPException(413,'25 MiB limit')
                         if existing+total>MAX_TRANSFER_TOTAL: raise HTTPException(413,'Transfer folder quota exceeded')
                         f.write(chunk)
+                if loop.time()>=deadline: raise HTTPException(408,'Upload timed out')
                 auth(req)
                 try: os.link(tmp,p)
                 except FileExistsError: raise HTTPException(409,'File already exists')

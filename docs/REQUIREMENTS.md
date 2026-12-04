@@ -23,7 +23,7 @@ Status key: V = implemented and verified for the stated evidence only; U = imple
 | POW-01 | Lock/sleep/restart/shutdown, confirmation and local capability | P | nonce + browser confirm, local config; mock tests pass, actual behavior unverified |
 | SCR-01 | Explicitly enabled authorized screenshot preview, local indicator, stop/session lifecycle and no persistence | P | session-bound JPEG endpoint and indicator implemented; mocked lifecycle tests pass, actual visual/capture/iPhone validation outstanding |
 | SCR-02 | Real streaming, monitors, adaptive quality/FPS and bandwidth | N | periodic JPEG only; no video streaming |
-| FIL-01 | Secure bidirectional selected/shared files, progress, cancellation, history and configured destination | P | restricted transfer directory and size cap; no progress/cancellation/history/configurable folder; races and quota unreviewed |
+| FIL-01 | Secure bidirectional selected/shared files, progress, cancellation, history and configured destination | P | restricted directory, size/quota limits and one upload slot; no progress/cancellation/history/configurable folder; filesystem races remain |
 | MON-01 | CPU/GPU/RAM/storage, available storage, VRAM, labelled temperatures and network | P | CPU/RAM/storage and optional NVIDIA GPU/temp in `core.py`; others unavailable, temperature UI label ambiguous |
 | MON-02 | Utilization history, latency and low-overhead generic hardware support | P | PC tab polls every 5s; GPU subprocess samples shared in a 4s cache; no charts, RTT measurement or overhead benchmark |
 | MAC-01 | Bounded editable macros, mouse/keys/delays, favorites, cancel/import/export | P | browser-local shortcut sequences limited to ten chords; no validated server macro schema or full editor |

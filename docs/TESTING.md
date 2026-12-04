@@ -11,3 +11,7 @@ The file-transfer test creates a Windows directory junction in pytest's temporar
 Private HTTPS proxy tests supply simulated Host and Origin headers directly to TestClient, including both external and loopback Host values. They are not a TLS handshake, proxy integration or iPhone test.
 
 Origin validation tests cover hostname case, default and non-default ports, IP literals, malformed ports, credentials, paths and other invalid forms, plus in-process pairing and WebSocket use of a canonicalized origin.
+
+In-process asynchronous tests revoke a device during a streaming upload and during metrics collection; they check for a 401 and removal of partial uploads. They do not prove cancellation of a download already streaming or race-safe filesystem access.
+
+Upload tests use a reduced test-only quota to exercise the exact limit, rejected partial-file cleanup and the single-upload slot. They do not test concurrent local filesystem modifications or stalled-client recovery.

@@ -17,3 +17,7 @@ Keyboard UI now exposes F1–F12, navigation keys and one-shot modifier selectio
 The latest suite is 29 passed with one existing warning. Tests now simulate private HTTPS proxy Host and Origin headers for pairing, status and WebSockets; no actual proxy, TLS or iPhone was tested.
 
 Launcher HTTPS origins are validated and canonicalized by `canonical_https_origin` before building the allowlist and QR URL. Latest suite: 54 passed with one existing warning; real TLS, proxy and phone validation remain outstanding.
+
+Authorization is rechecked during uploads and after hardware sampling; tests cover revocation while each is in progress. Latest suite: 56 passed, one existing warning. Already-started file downloads are not cancelled by revocation, and path races/quotas remain open.
+
+Upload limits now include a 250 MiB snapshot-based folder quota and one active upload; latest suite: 58 passed, one warning. Local filesystem races, stalled uploads and downloads already streaming on revocation remain open. The quota does not remove existing files.

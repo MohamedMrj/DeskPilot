@@ -9,6 +9,7 @@ from .core import metrics
 
 WEB=Path(__file__).parent/'web'
 MAX_FILE=25*1024*1024
+MAX_TRANSFER_TOTAL=250*1024*1024
 MAX_SOCKET_CONNECTIONS=8
 MAX_AUTH_MESSAGE=1024
 TOKEN_LIFETIME=30*24*60*60
@@ -30,7 +31,7 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
     app.state.pairing=pairing; app.state.devices=devices
     app.state.origins=origins; active=None; socket_count=0; control_paused=False; cleanup_required=False; guard=asyncio.Lock(); preview_lock=asyncio.Lock()
-    metrics_lock=asyncio.Lock(); metrics_cache={'value':None,'expires':0.0}
+    metrics_lock=asyncio.Lock(); metrics_cache={'value':None,'expires':0.0}; upload_lock=asyncio.Lock()
     def allowed(origin): return origin in origins
     def allowed_host(host):
         return host.lower() in ({o.split('://',1)[1].lower() for o in origins} | {'127.0.0.1:8765','localhost:8765'})
@@ -111,6 +112,8 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
                     raise
                 metrics_cache.update(value=result,expires=clock()+METRICS_CACHE_SECONDS)
             result=metrics_cache['value']
+        # Authorization may have changed while a slow sample was running.
+        auth(req)
         return {'metrics':result,'capabilities':caps,'launcher':list(config['launcher'])}
     def preview_session(token):
         if not config['screen'] or preview_indicator is None: raise HTTPException(403,'Screen preview unavailable locally')
@@ -191,19 +194,37 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
     @app.get('/api/files')
     async def files(req:Request):
         auth(req); return [p.name for p in filedir().iterdir() if not p.name.startswith('.') and not is_reparse(p) and p.is_file()]
+    def transfer_usage(directory):
+        total=0
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                try: info=entry.stat(follow_symlinks=False)
+                except FileNotFoundError: continue
+                if stat.S_ISREG(info.st_mode) and not (getattr(info,'st_file_attributes',0) & 0x400):
+                    total+=info.st_size
+        return total
     @app.put('/api/files/{name}')
     async def upload(name:str,req:Request):
-        auth(req); p=filename(name); total=0; tmp=p.parent/('.'+secrets.token_hex(16)+'.part')
-        if p.exists(): raise HTTPException(409,'File already exists')
-        try:
-            with tmp.open('xb') as f:
-                async for chunk in req.stream():
-                    total+=len(chunk)
-                    if total>MAX_FILE: raise HTTPException(413,'25 MiB limit')
-                    f.write(chunk)
-            try: os.link(tmp,p)
-            except FileExistsError: raise HTTPException(409,'File already exists')
-        finally: tmp.unlink(missing_ok=True)
+        auth(req); p=filename(name)
+        if upload_lock.locked(): raise HTTPException(429,'Another upload is in progress')
+        async with upload_lock:
+            auth(req)
+            if p.exists(): raise HTTPException(409,'File already exists')
+            existing=transfer_usage(p.parent); total=0
+            if existing>MAX_TRANSFER_TOTAL: raise HTTPException(413,'Transfer folder quota exceeded')
+            tmp=p.parent/('.'+secrets.token_hex(16)+'.part')
+            try:
+                with tmp.open('xb') as f:
+                    async for chunk in req.stream():
+                        auth(req)
+                        total+=len(chunk)
+                        if total>MAX_FILE: raise HTTPException(413,'25 MiB limit')
+                        if existing+total>MAX_TRANSFER_TOTAL: raise HTTPException(413,'Transfer folder quota exceeded')
+                        f.write(chunk)
+                auth(req)
+                try: os.link(tmp,p)
+                except FileExistsError: raise HTTPException(409,'File already exists')
+            finally: tmp.unlink(missing_ok=True)
         return {'ok':True}
     @app.get('/api/files/{name}')
     async def download(name:str,req:Request):

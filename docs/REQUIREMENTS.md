@@ -38,7 +38,7 @@ Status key: V = implemented and verified for the stated evidence only; U = imple
 | SEC-03 | Input/message/rate/connection limits and emergency disconnect | P | per-message validation, rate and Uvicorn frame cap; unauthenticated connection cap and immediate emergency disconnect missing |
 | SEC-04 | Sensitive capabilities locally disabled by default; no shell, restricted files/apps | P | defaults and allowlist exist; screen/file blockers and actual current config unknown |
 | PERF-01 | Idle CPU/memory, active CPU, RTT, throughput, queue, reconnect, preview bandwidth, monitoring overhead | N | no benchmark results; targets are aspirational |
-| WIN-01 | Tray start/stop, status, pairing/QR, device list/revoke, settings/capabilities/diagnostics/emergency | P | new code, QR, settings folder, revoke-all, exit implemented; remaining tray functions absent |
+| WIN-01 | Tray start/stop, status, pairing/QR, device list/revoke, settings/capabilities/diagnostics/emergency | P | code, QR, settings folder, revoke-all, exit and input pause/resume implemented; pause does not block HTTP file transfers and physical tray test is outstanding |
 | WIN-02 | Optional transparent reversible startup | U | `startup.ps1` exists; actual install/removal not tested or enabled by audit |
 | QA-01 | Unit/integration/security/frontend/Windows/iPhone tests, no real power actions | P | seven fake-adapter tests pass; broader and physical coverage outstanding |
 | REL-01 | Installer/uninstaller, onboarding, versions, notes and integrity-verified optional updates | N | source starter only; packaging not investigated in M0 |

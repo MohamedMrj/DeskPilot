@@ -156,6 +156,25 @@ def test_revoke_all_closes_active_session_and_persists(tmp_path):
         assert json.loads((tmp_path/'devices.json').read_text())=={}
         assert c.get('/api/status',headers={'Authorization':'Bearer '+t}).status_code==401
 
+def test_pause_disconnects_releases_and_blocks_reconnect_until_resume(tmp_path):
+    f=Fake(); a=create_app(f,tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        t=pair(a,c); headers={'Authorization':'Bearer '+t}
+        with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+            w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
+            w.send_json({'type':'hold','button':'left','down':True})
+            w.send_json({'type':'ping'}); w.receive_json()
+            c.portal.call(a.state.pause_control)
+            assert ('release',) in f.events
+            with pytest.raises(WebSocketDisconnect): w.receive_json()
+        assert c.get('/api/status',headers=headers).status_code==200
+        with pytest.raises(WebSocketDisconnect) as closed:
+            with c.websocket_connect('/ws',headers={'Origin':ORIGIN}): pass
+        assert closed.value.code==1013
+        c.portal.call(a.state.resume_control)
+        with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+            w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
+
 def test_unpair_other_device_preserves_active_session_and_reconnect(tmp_path):
     import time
     f=Fake(); a=create_app(f,tmp_path,{ORIGIN})

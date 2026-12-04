@@ -28,7 +28,7 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
     code=secrets.randbelow(1000000); pairing={'code':f'{code:06d}','until':clock()+300}; attempts=deque()
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
     app.state.pairing=pairing; app.state.devices=devices
-    app.state.origins=origins; active=None; socket_count=0; guard=asyncio.Lock(); preview_lock=asyncio.Lock()
+    app.state.origins=origins; active=None; socket_count=0; control_paused=False; guard=asyncio.Lock(); preview_lock=asyncio.Lock()
     def allowed(origin): return origin in origins
     def allowed_host(host):
         return host.lower() in ({o.split('://',1)[1].lower() for o in origins} | {'127.0.0.1:8765','localhost:8765'})
@@ -60,6 +60,18 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
             if session: session['revoked'].set()
         if session: await session['stopped'].wait()
     app.state.revoke_devices=revoke_devices
+    async def pause_control():
+        nonlocal control_paused
+        async with guard:
+            control_paused=True
+            session=active
+            if session: session['revoked'].set()
+        if session: await session['stopped'].wait()
+    async def resume_control():
+        nonlocal control_paused
+        async with guard: control_paused=False
+    app.state.pause_control=pause_control
+    app.state.resume_control=resume_control
     @app.middleware('http')
     async def headers(req, call_next):
         # Require a known external host; forwarded headers are not used for trust.
@@ -214,6 +226,7 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
             token=first.get('token') if isinstance(first,dict) else None
             if not valid(token): await w.close(code=1008); return
             async with guard:
+                if control_paused: await w.close(code=1013); return
                 if not valid(token): await w.close(code=1008); return
                 if active is not None: await w.close(code=1013); return
                 session={'token_hash':digest(token),'revoked':asyncio.Event(),'stopped':asyncio.Event(),'preview':False,'closing':False}
@@ -271,6 +284,8 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
         nonlocal socket_count
         if not allowed(w.headers.get('origin')) or not allowed_host(w.headers.get('host','')):
             await w.close(code=1008); return
+        if control_paused:
+            await w.close(code=1013); return
         if socket_count>=MAX_SOCKET_CONNECTIONS:
             await w.close(code=1013); return
         socket_count+=1

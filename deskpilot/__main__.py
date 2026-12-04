@@ -33,6 +33,17 @@ def main():
     def revoke(icon,item):
         # Execute revocation on the server event loop, including active cleanup.
         if hasattr(server,'desk_loop'): __import__('asyncio').run_coroutine_threadsafe(app.state.revoke_devices(),server.desk_loop)
+    def control(icon, paused):
+        if not hasattr(server,'desk_loop'):
+            icon.notify('Server is not ready.','DeskPilot')
+            return
+        operation=app.state.pause_control() if paused else app.state.resume_control()
+        future=__import__('asyncio').run_coroutine_threadsafe(operation,server.desk_loop)
+        def finished(result):
+            try: result.result()
+            except Exception: icon.notify('Could not change remote input state.','DeskPilot')
+            else: icon.notify('Remote input paused.' if paused else 'Remote input resumed.','DeskPilot')
+        future.add_done_callback(finished)
     def stop(icon,item): server.should_exit=True; icon.stop()
     def run():
         import asyncio
@@ -40,7 +51,7 @@ def main():
             server.desk_loop=asyncio.get_running_loop(); await server.serve()
         asyncio.run(serve())
     thread=threading.Thread(target=run,daemon=True); thread.start()
-    icon=pystray.Icon('DeskPilot',image,'DeskPilot',menu=pystray.Menu(pystray.MenuItem('New pairing code',pairing),pystray.MenuItem('Show connection QR',qr),pystray.MenuItem('Open settings folder',lambda i,m:os.startfile(root)),pystray.MenuItem('Revoke all devices',revoke),pystray.MenuItem('Exit',stop)))
+    icon=pystray.Icon('DeskPilot',image,'DeskPilot',menu=pystray.Menu(pystray.MenuItem('New pairing code',pairing),pystray.MenuItem('Show connection QR',qr),pystray.MenuItem('Open settings folder',lambda i,m:os.startfile(root)),pystray.MenuItem('Pause remote input',lambda i,m:control(i,True)),pystray.MenuItem('Resume remote input',lambda i,m:control(i,False)),pystray.MenuItem('Revoke all devices',revoke),pystray.MenuItem('Exit',stop)))
     try: icon.run()
     finally: server.should_exit=True; thread.join(timeout=5)
 if __name__=='__main__': main()

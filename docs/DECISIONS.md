@@ -15,10 +15,11 @@ Goal: a better, free alternative to Remote Mouse. Recorded from a 20-question ow
 - Connectivity: home Wi-Fi primary. Chosen approach is a locally generated certificate that the user installs on the phone once (needs a design and owner approval before any OS/network/certificate change). Plain HTTP on the LAN stays forbidden by AGENTS.md. Tailscale remains a supported option, not a requirement.
 - Clients: PWA only (no native app). iPhone and Android in scope; no Android device is available, so Android is untested and must be labelled as such.
 - PC delivery: Windows installer (.exe). Updates: manual download only, no phoning home. Unsigned builds will trigger SmartScreen; disclose.
-- Pairing: scan a QR code on the PC (the QR must not contain a reusable secret in logs; design pending).
+- Pairing: scan a QR code on the PC. Implemented as a single-use five-minute ticket in the URL fragment (see STATUS.md); the six-digit code remains as a fallback.
 - Touchpad: match Remote Mouse feel; fully tunable. Gestures wanted: three-finger swipe, pinch to zoom, edge scroll strip, long-press right click, double-tap-and-hold drag.
 - Panels wanted: app switcher, numpad and function keys, custom layouts. Voice typing: nice to have via the OS keyboard dictation.
 - Screen view: occasional peek (current slow JPEG preview) is enough. File transfer: full two-way, opt-in per device; still blocked until the path races are addressed. Power controls: keep current behaviour (off by default, per-device grant, phone confirmation).
 - Security review: AI and tests only. This is NOT an independent review and the release must be labelled accordingly.
 - Licence: undecided (without one, others have no legal right to reuse the code). Name and icon: rename and new icon set wanted; check for clashes before release.
 - Order of work: touchpad feel and gestures first.
+- 2026-12-04: Owner asked for the simplest setup. Decision: keep Tailscale Serve as the one supported phone transport and wrap it in `start-phone.ps1` plus QR pairing. The local-certificate LAN mode is deferred because trusting a certificate on iOS takes several manual steps and plain-HTTP LAN is not permitted.

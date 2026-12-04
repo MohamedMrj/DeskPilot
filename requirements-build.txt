@@ -1,0 +1,2 @@
+# Build-only dependency for the portable Windows package (not needed to run or test the app).
+pyinstaller>=6,<7

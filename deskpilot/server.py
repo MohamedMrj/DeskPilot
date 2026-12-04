@@ -21,7 +21,8 @@ METRICS_CACHE_SECONDS=4
 SENSITIVE_CAPABILITIES=('power','clipboard','screen','files','windows')
 MAX_WINDOWS=40
 class Pair(BaseModel):
-    code: str=Field(pattern=r'^[0-9]{6}$')
+    code: str|None=Field(default=None,pattern=r'^[0-9]{6}$')
+    ticket: str|None=Field(default=None,pattern=r'^[A-Za-z0-9_-]{20,100}$')
     name: str=Field(min_length=1,max_length=60)
 
 def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=time.time, preview_indicator=None):
@@ -47,9 +48,14 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
             except OSError: pass
     def save():
         tmp=statefile.with_suffix('.tmp'); tmp.write_text(json.dumps(devices,indent=2),encoding='utf-8'); tmp.replace(statefile)
-    code=secrets.randbelow(1000000); pairing={'code':f'{code:06d}','until':clock()+300}; attempts=deque()
+    code=secrets.randbelow(1000000); pairing={'code':f'{code:06d}','until':clock()+300,'ticket':'','ticket_until':0}; attempts=deque()
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
     app.state.pairing=pairing; app.state.devices=devices
+    def new_ticket():
+        # Single-use, five-minute QR pairing secret; replaces any earlier ticket.
+        pairing['ticket']=secrets.token_urlsafe(32); pairing['ticket_until']=clock()+300
+        return pairing['ticket']
+    app.state.new_ticket=new_ticket
     app.state.origins=origins; active=None; socket_count=0; control_paused=False; cleanup_required=False; guard=asyncio.Lock(); preview_lock=asyncio.Lock()
     metrics_lock=asyncio.Lock(); metrics_cache={'value':None,'expires':0.0}; upload_lock=asyncio.Lock()
     def allowed(origin): return origin in origins
@@ -145,8 +151,11 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
         while attempts and now-attempts[0]>300: attempts.popleft()
         if len(attempts)>=5: raise HTTPException(429,'Too many attempts; wait or restart locally')
         attempts.append(now)
-        if now>pairing['until'] or not hmac.compare_digest(p.code,pairing['code']): raise HTTPException(401,'Invalid or expired code')
-        token=secrets.token_urlsafe(32); devices[digest(token)]={'name':p.name,'created':wallclock(),'capabilities':{cap:False for cap in SENSITIVE_CAPABILITIES}}; save(); pairing['until']=0; pairing['code']=''; attempts.clear()
+        if (p.code is None)==(p.ticket is None): raise HTTPException(422,'Provide either a code or a ticket')
+        if p.ticket is not None: good=bool(pairing['ticket']) and now<=pairing['ticket_until'] and hmac.compare_digest(p.ticket,pairing['ticket'])
+        else: good=now<=pairing['until'] and hmac.compare_digest(p.code,pairing['code'])
+        if not good: raise HTTPException(401,'Invalid or expired code')
+        token=secrets.token_urlsafe(32); devices[digest(token)]={'name':p.name,'created':wallclock(),'capabilities':{cap:False for cap in SENSITIVE_CAPABILITIES}}; save(); pairing['until']=0; pairing['code']=''; pairing['ticket']=''; pairing['ticket_until']=0; attempts.clear()
         return {'token':token}
     @app.post('/api/unpair')
     async def unpair(req:Request):

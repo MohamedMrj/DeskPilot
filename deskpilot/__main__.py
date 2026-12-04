@@ -103,7 +103,7 @@ def canonical_https_origin(origin):
     return 'https://'+host+(f':{port}' if port not in (None,443) else '')
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--origin',action='append',default=[]); p.add_argument('--headless',action='store_true'); a=p.parse_args()
+    p=argparse.ArgumentParser(); p.add_argument('--origin',action='append',default=[]); p.add_argument('--headless',action='store_true'); p.add_argument('--show-qr',action='store_true',help='open the one-time pairing QR when the tray starts'); a=p.parse_args()
     origins={'http://127.0.0.1:8765','http://localhost:8765'}
     try: a.origin=[canonical_https_origin(origin) for origin in a.origin]
     except ValueError as exc: p.error(str(exc))
@@ -120,14 +120,28 @@ def main():
     if not a.headless: print('To pair, choose "New pairing code" from the DeskPilot tray icon.',flush=True)
     if a.headless: server.run(); return
     import pystray
-    from PIL import Image,ImageDraw
-    image=Image.new('RGB',(64,64),'#17243a'); d=ImageDraw.Draw(image); d.rounded_rectangle((13,8,51,48),radius=7,outline='white',width=4); d.line((32,48,32,57),fill='white',width=4)
+    from PIL import Image
+    try: image=Image.open(Path(__file__).parent/'web'/'icon.png').convert('RGBA').resize((64,64))
+    except OSError: image=Image.new('RGB',(64,64),'#2563eb')
     def pairing(icon,item):
         renew(); icon.notify('Code: '+app.state.pairing['code']+' (5 minutes)','DeskPilot pairing')
+    qr_cleanup=[]
+    for stale in ('pair-qr.png','pair-url.png'):
+        try: (root/stale).unlink(missing_ok=True)
+        except OSError: pass
+    def clear_qr():
+        while qr_cleanup: qr_cleanup.pop()()
     def qr(icon,item):
-        import qrcode
-        url=a.origin[0] if a.origin else 'http://127.0.0.1:8765'
-        path=root/'pair-url.png'; qrcode.make(url).save(path); os.startfile(path)
+        if not a.origin:
+            icon.notify('Start DeskPilot with --origin (your HTTPS address) to pair a phone by QR.','DeskPilot'); return
+        from .pairing_qr import pair_url,write_qr,open_image
+        clear_qr()
+        try:
+            path=root/'pair-qr.png'
+            qr_cleanup.append(write_qr(path,pair_url(a.origin[0],app.state.new_ticket())))
+            open_image(path)
+        except Exception: icon.notify('Could not create the pairing QR code.','DeskPilot')
+        else: icon.notify('Scan the QR with your phone camera within 5 minutes. Close the image afterwards.','DeskPilot')
     def revoke(icon,item):
         submit_tray_action(server,icon,app.state.revoke_devices,'All devices revoked.')
     def control(icon, paused):
@@ -139,7 +153,10 @@ def main():
             server.desk_loop=asyncio.get_running_loop(); await server.serve()
         asyncio.run(serve())
     thread=threading.Thread(target=run,daemon=True); thread.start()
-    icon=pystray.Icon('DeskPilot',image,'DeskPilot',menu=pystray.Menu(pystray.MenuItem('New pairing code',pairing),pystray.MenuItem('Show connection QR',qr),pystray.MenuItem('Open settings folder',lambda i,m:os.startfile(root)),pystray.MenuItem('Pause remote input',lambda i,m:control(i,True)),pystray.MenuItem('Resume remote input',lambda i,m:control(i,False)),pystray.MenuItem('Revoke a device',pystray.Menu(lambda:tray_device_items(server,app,pystray.MenuItem))),pystray.MenuItem('Device permissions',pystray.Menu(lambda:tray_permission_items(server,app,pystray.MenuItem,pystray.Menu))),pystray.MenuItem('Refresh device list',lambda i,m:None),pystray.MenuItem('Revoke all devices',revoke),pystray.MenuItem('Exit',stop)))
-    try: icon.run()
-    finally: server.should_exit=True; thread.join(timeout=5)
+    icon=pystray.Icon('DeskPilot',image,'DeskPilot',menu=pystray.Menu(pystray.MenuItem('New pairing code',pairing),pystray.MenuItem('Pair phone with QR',qr),pystray.MenuItem('Open settings folder',lambda i,m:os.startfile(root)),pystray.MenuItem('Pause remote input',lambda i,m:control(i,True)),pystray.MenuItem('Resume remote input',lambda i,m:control(i,False)),pystray.MenuItem('Revoke a device',pystray.Menu(lambda:tray_device_items(server,app,pystray.MenuItem))),pystray.MenuItem('Device permissions',pystray.Menu(lambda:tray_permission_items(server,app,pystray.MenuItem,pystray.Menu))),pystray.MenuItem('Refresh device list',lambda i,m:None),pystray.MenuItem('Revoke all devices',revoke),pystray.MenuItem('Exit',stop)))
+    def ready(icon):
+        icon.visible=True
+        if a.show_qr: qr(icon,None)
+    try: icon.run(setup=ready)
+    finally: clear_qr(); server.should_exit=True; thread.join(timeout=5)
 if __name__=='__main__': main()

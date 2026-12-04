@@ -17,6 +17,19 @@ The first command reuses a healthy `.venv` or creates one if absent, then instal
 
 **M1 readiness:** The following is a proposed setup, not an approved or tested deployment. Resolve the blockers in [docs/SECURITY.md](docs/SECURITY.md) before exposing the service to a phone. Installation and networking changes require your approval. See [docs/CONNECTIVITY.md](docs/CONNECTIVITY.md).
 
+### Simplest way (three steps)
+
+1. Install Tailscale on the PC and the iPhone and sign in to the same account on both (one time). In the Tailscale admin console, enable MagicDNS and HTTPS certificates (one time).
+2. Run the one-step script. It finds your private address, sets up private Tailscale Serve (not Funnel), starts DeskPilot and opens a QR code:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-phone.ps1
+```
+
+3. Scan the QR with the iPhone camera, open the link, tap **Pair device**. Add `-DryRun` to the command to only check your Tailscale setup first; it changes nothing. The script does change Tailscale's Serve configuration (the same step as the manual instructions below) and keeps it after DeskPilot exits; `tailscale serve status` shows it and `tailscale serve reset` clears all Serve settings on this PC.
+
+The manual steps below do the same thing in more detail.
+
 Use Tailscale private Serve (NOT Funnel), which provides HTTPS over the private tailnet. Free personal tier is available at the time of writing, subject to provider terms. Tailscale is optional for PC-local testing but required for phone connectivity in this starter. A custom LAN HTTPS transport independent of a provider is a future task. No router port forwarding, no public tunnels, no firewall changes.
 
 1. Install Tailscale on Windows and iPhone and sign in to the same personal tailnet. Keep the PC on and logged in. Use a restrictive tailnet policy; authorize only your own intended devices.
@@ -32,7 +45,7 @@ Follow any Tailscale HTTPS setup prompts. Copy the exact HTTPS URL printed (no t
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 -Origin 'https://YOUR-PC.YOUR-TAILNET.ts.net'
 ```
 
-3. On iPhone, connect Tailscale, open that HTTPS URL in Safari, use Share > Add to Home Screen > Open as Web App (where offered). Open the installed app and enter a fresh one-time code from the PC tray/console. If you paired in Safari before installing, the home-screen app may need its own pairing. The tray QR opens the configured HTTPS address; it does not contain the code. Manual entry of the HTTPS URL is the fallback. Raw LAN IP access is deliberately not enabled.
+3. On iPhone, connect Tailscale, open that HTTPS URL in Safari, use Share > Add to Home Screen > Open as Web App (where offered). Open the installed app and enter a fresh one-time code from the PC tray/console. If you paired in Safari before installing, the home-screen app may need its own pairing. Easiest: right-click the tray icon, choose **Pair phone with QR**, scan the image with the iPhone camera, open the link in Safari and tap **Pair device**. The QR contains a one-time ticket that expires after five minutes and works once; show it only on your own screen and close the image afterwards. It needs the HTTPS origin above. Alternatively choose **New pairing code** and type the code. Manual entry of the HTTPS URL is the fallback. Raw LAN IP access is deliberately not enabled.
 4. Test basic controls while sitting next to your computer. Test cellular connectivity only after verifying local behavior.
 5. Optional Windows startup, after testing (replace URL with your actual URL):
 
@@ -72,6 +85,10 @@ In **Keys**, text in the draft is local to the phone until sent. A matching serv
 - To revoke one paired device, choose **Refresh device list** in the tray, then select it under **Revoke a device**. A notification reports success or failure; refresh the list again after a change. The tray UI has not yet been physically verified.
 - Bluetooth and native haptics are not implemented. Air mouse and live text/IME/dictation are experimental. Touchpad gestures (pinch, three-finger swipe, edge scroll, long-press right click) are new and simulated-test only. Virtual mouse mode uses the shared relative touchpad and button controls rather than a separate physical mouse layout. Profiles are presets, not yet individually editable. Button and tab reordering is text-based; richer customization is planned. Browser/media seek are app-dependent keyboard shortcuts. Multi-monitor video, true low-latency streaming, discovery via mDNS, packaged installer and signed update delivery are not implemented. No automatic public hosting.
 - This project has not undergone security review, performance benchmarks, dependency audit or actual Windows/iOS testing. Do not distribute to strangers or expose on the public internet as-is.
+
+## Portable build (for sharing without Python)
+
+After `setup.ps1`, run `.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt` once, then `powershell -NoProfile -ExecutionPolicy Bypass -File .\build-portable.ps1`. The result is `dist\DeskPilot\DeskPilot.exe` with its folder (unsigned; Windows SmartScreen and some antivirus tools may warn because the app injects keyboard and mouse input). Zip the whole folder to share it. This build has not yet been run live or tested on another PC, and there is no installer yet.
 
 ## Development and test
 

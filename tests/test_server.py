@@ -677,3 +677,46 @@ def test_windows_capability_requires_config_and_grant_and_sanitizes(tmp_path):
         f.fail=True
         assert c.get('/api/windows',headers=h).status_code==503
         assert c.post('/api/windows/7/focus',headers=h).status_code==503
+
+
+def test_qr_ticket_pairs_once_and_consumes_the_code_too(tmp_path):
+    a=create_app(Fake(),tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        ticket=a.state.new_ticket(); assert len(ticket)>=40
+        code=a.state.pairing['code']; h={'Origin':ORIGIN}
+        r=c.post('/api/pair',json={'name':'phone','ticket':ticket},headers=h); assert r.status_code==200
+        token=r.json()['token']; assert token not in (tmp_path/'devices.json').read_text()
+        assert c.post('/api/pair',json={'name':'again','ticket':ticket},headers=h).status_code==401
+        assert c.post('/api/pair',json={'name':'late','code':code},headers=h).status_code==401
+        assert a.state.pairing['ticket']=='' and a.state.pairing['code']==''
+
+def test_qr_ticket_rejects_wrong_expired_ambiguous_and_malformed(tmp_path):
+    now=[1000.0]
+    a=create_app(Fake(),tmp_path,{ORIGIN},clock=lambda:now[0])
+    with TestClient(a,base_url=ORIGIN) as c:
+        h={'Origin':ORIGIN}; ticket=a.state.new_ticket()
+        assert c.post('/api/pair',json={'name':'p','ticket':'A'*43},headers=h).status_code==401
+        assert c.post('/api/pair',json={'name':'p','ticket':ticket,'code':a.state.pairing['code']},headers=h).status_code==422
+        assert c.post('/api/pair',json={'name':'p'},headers=h).status_code==422
+        assert c.post('/api/pair',json={'name':'p','ticket':'short'},headers=h).status_code==422
+        assert c.post('/api/pair',json={'name':'p','ticket':'é'*30},headers=h).status_code==422
+        assert c.post('/api/pair',json={'name':'p','ticket':ticket},headers={'Origin':'https://evil.example'}).status_code==403
+        now[0]+=301
+        assert c.post('/api/pair',json={'name':'p','ticket':ticket},headers=h).status_code==401
+        assert not a.state.devices
+
+def test_no_ticket_means_no_ticket_pairing_and_new_ticket_replaces_old(tmp_path):
+    a=create_app(Fake(),tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        h={'Origin':ORIGIN}
+        assert c.post('/api/pair',json={'name':'p','ticket':'x'*30},headers=h).status_code==401
+        first=a.state.new_ticket(); second=a.state.new_ticket(); assert first!=second
+        assert c.post('/api/pair',json={'name':'p','ticket':first},headers=h).status_code==401
+        assert c.post('/api/pair',json={'name':'p','ticket':second},headers=h).status_code==200
+
+def test_ticket_guesses_share_the_attempt_limit(tmp_path):
+    a=create_app(Fake(),tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        h={'Origin':ORIGIN}; ticket=a.state.new_ticket()
+        for _ in range(5): assert c.post('/api/pair',json={'name':'p','ticket':'B'*43},headers=h).status_code==401
+        assert c.post('/api/pair',json={'name':'p','ticket':ticket},headers=h).status_code==429

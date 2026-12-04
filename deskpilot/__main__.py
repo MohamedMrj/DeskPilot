@@ -1,4 +1,4 @@
-import argparse, os, sys, threading, secrets, time
+import argparse, ipaddress, os, re, sys, threading, secrets, time
 from pathlib import Path
 from urllib.parse import urlsplit
 import uvicorn
@@ -6,13 +6,38 @@ from .core import Windows
 from .server import create_app
 from .preview_indicator import PreviewIndicator
 
+def canonical_https_origin(origin):
+    """Validate an HTTPS origin and match the browser's usual serialization."""
+    if not origin or any(c.isspace() or ord(c)<32 or ord(c)==127 for c in origin):
+        raise ValueError('Invalid HTTPS origin')
+    try:
+        parsed=urlsplit(origin)
+        host=parsed.hostname
+        port=parsed.port
+    except ValueError as exc:
+        raise ValueError('Invalid HTTPS origin') from exc
+    if (parsed.scheme!='https' or not host or parsed.username is not None or
+        parsed.password is not None or parsed.path or parsed.query or parsed.fragment or
+        '?' in origin or '#' in origin or parsed.netloc.endswith(':') or port==0):
+        raise ValueError('Use an exact HTTPS origin without a path or credentials')
+    if ':' in host:
+        try: host='['+ipaddress.IPv6Address(host).compressed+']'
+        except ValueError as exc: raise ValueError('Invalid IPv6 host') from exc
+        if '%' in host: raise ValueError('IPv6 scope identifiers are not supported')
+    else:
+        if not host.isascii() or len(host)>253 or not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',label) for label in host.split('.')):
+            raise ValueError('Invalid HTTPS hostname')
+        if re.fullmatch(r'[0-9.]+',host):
+            try: host=str(ipaddress.IPv4Address(host))
+            except ValueError as exc: raise ValueError('Invalid IPv4 host') from exc
+    return 'https://'+host+(f':{port}' if port not in (None,443) else '')
+
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--origin',action='append',default=[]); p.add_argument('--headless',action='store_true'); a=p.parse_args()
     origins={'http://127.0.0.1:8765','http://localhost:8765'}
-    for origin in a.origin:
-        u=urlsplit(origin)
-        if u.scheme!='https' or not u.hostname or u.username or u.password or u.path or u.query or u.fragment: p.error('Use an exact HTTPS origin without trailing slash')
-        origins.add(origin)
+    try: a.origin=[canonical_https_origin(origin) for origin in a.origin]
+    except ValueError as exc: p.error(str(exc))
+    origins.update(a.origin)
     root=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'DeskPilot'
     app=create_app(Windows(),root,origins,preview_indicator=PreviewIndicator())
     server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=8765,ws_max_size=131072,access_log=False))

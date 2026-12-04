@@ -18,6 +18,10 @@ File transfers now reject an existing linked/reparse-point transfer directory an
 
 Keyboard UI now includes F1–F12, navigation keys, and selectable Ctrl/Alt/Shift/Windows modifiers for a single key. Modifier choices clear after sending and on disconnect; the server caps chords at four keys. Latest suite: 27 passed, one existing Starlette warning; JavaScript syntax passes. Keyboard UI interactions and Windows/iPhone behavior have not been physically verified.
 
+In-process tests now cover simulated private HTTPS proxy Host and Origin handling for pairing, status and WebSockets, including rejected mismatches. Latest suite: 29 passed, one existing Starlette warning. No actual TLS, proxy, Tailscale or phone was tested.
+
+HTTPS origins supplied to the launcher are now validated and canonicalized before use, including lowercasing hostnames and removing default port 443. Parameterized tests cover malformed input and a normalized pairing/WebSocket flow. Latest suite: 54 passed, one existing Starlette warning. This does not validate real HTTPS or iPhone connectivity.
+
 Known issues: preview indicator visibility and screen behavior require physical Windows testing; WebSocket limits need further stress testing; no total file quota and filesystem races/reparse-point handling require review. Keyboard IME/live input and gyroscope are experimental; touchpad is height-capped; metric wrapping and GPU temperature label were improved but not visually verified. See SECURITY.md and ROADMAP.md.
 
 Next: continue authentication/session hardening and review remaining security blockers. Verify preview, UI and physical input on Windows and iPhone when devices are available. Private iPhone exposure is not yet approved.

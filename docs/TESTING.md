@@ -7,3 +7,7 @@ Next layers: unit tests for validators and clock boundaries; integration/securit
 An integration test simulates repeated input-release failure, checks that the session stops and reconnection is denied, and verifies reconnection after cleanup succeeds. This does not simulate an actual OS input failure or process crash.
 
 The file-transfer test creates a Windows directory junction in pytest's temporary directory and checks that list, download and upload reject it. It does not establish safety against concurrent filesystem replacement or every Windows reparse-point type.
+
+Private HTTPS proxy tests supply simulated Host and Origin headers directly to TestClient, including both external and loopback Host values. They are not a TLS handshake, proxy integration or iPhone test.
+
+Origin validation tests cover hostname case, default and non-default ports, IP literals, malformed ports, credentials, paths and other invalid forms, plus in-process pairing and WebSocket use of a canonicalized origin.

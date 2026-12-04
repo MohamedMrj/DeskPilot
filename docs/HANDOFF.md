@@ -13,3 +13,7 @@ Status metrics share a four-second in-memory sample, with a lock preventing over
 File-transfer paths now reject reparse-point directories and entries; a Windows junction test passes. The checks remain vulnerable to filesystem changes between checking and opening, so do not mark the file capability safe or enable it by default. Latest suite: 26 passed, one upstream warning.
 
 Keyboard UI now exposes F1–F12, navigation keys and one-shot modifier selection (up to three modifiers plus one key). Backend chord-size coverage and syntax check pass; latest suite 27 passed, one upstream warning. Frontend interaction and physical key behavior are unverified.
+
+The latest suite is 29 passed with one existing warning. Tests now simulate private HTTPS proxy Host and Origin headers for pairing, status and WebSockets; no actual proxy, TLS or iPhone was tested.
+
+Launcher HTTPS origins are validated and canonicalized by `canonical_https_origin` before building the allowlist and QR URL. Latest suite: 54 passed with one existing warning; real TLS, proxy and phone validation remain outstanding.

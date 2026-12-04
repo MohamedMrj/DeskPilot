@@ -87,6 +87,26 @@ def test_websocket_connection_limit_releases_slots(tmp_path):
         with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
             w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
 
+@pytest.mark.parametrize('proxy_host',['deskpilot.example.ts.net','127.0.0.1:8765'])
+def test_private_https_proxy_headers_require_exact_origin_and_allowed_host(tmp_path,proxy_host):
+    remote='https://deskpilot.example.ts.net'
+    fake=Fake(); app=create_app(fake,tmp_path,{ORIGIN,remote})
+    with TestClient(app,base_url=ORIGIN) as client:
+        code=app.state.pairing['code']; data={'name':'phone','code':code}
+        assert client.post('/api/pair',json=data,headers={'Host':proxy_host,'Origin':remote+'.evil.example'}).status_code==403
+        response=client.post('/api/pair',json=data,headers={'Host':proxy_host,'Origin':remote})
+        assert response.status_code==200
+        token=response.json()['token']
+        assert client.get('/api/status',headers={'Host':proxy_host,'Origin':remote,'Authorization':'Bearer '+token}).status_code==200
+        for bad_origin in ('https://evil.example',remote+':443','null'):
+            with pytest.raises(WebSocketDisconnect):
+                with client.websocket_connect('/ws',headers={'Host':proxy_host,'Origin':bad_origin}): pass
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect('/ws',headers={'Host':'evil.example','Origin':remote}): pass
+        with client.websocket_connect('/ws',headers={'Host':proxy_host,'Origin':remote}) as ws:
+            ws.send_json({'token':token}); assert ws.receive_json()['type']=='ready'
+            ws.send_json({'type':'ping','id':42}); assert ws.receive_json()['id']==42
+
 def test_unpair(env):
     a,c,f,p=env;t=pair(a,c);h={'Authorization':'Bearer '+t}; assert c.post('/api/unpair',headers=h).status_code==200; assert c.get('/api/status',headers=h).status_code==401
 

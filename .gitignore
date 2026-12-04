@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.pem
+*.key
+*.pfx
+.env
+.env.*
+!.env.example
+devices.json
+config.json
+transfers/
+*.part
+build/
+dist/

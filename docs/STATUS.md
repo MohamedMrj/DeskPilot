@@ -1,0 +1,13 @@
+# Status — 2026-12-04
+
+M0 audit and M1 preparation completed to the extent possible without physical-device tests or network changes. M1 is not complete and private connectivity is not yet security-approved. See SECURITY.md for blocking findings.
+
+User-reported prior verification: server startup, pairing, local WebSocket/UI tabs, and CPU/GPU/RAM/storage/temperature display. The audit independently inspected source and ran automated tests; it did not independently verify physical input or telemetry accuracy.
+
+User reconfirmed local startup and pairing, then confirmed that the five-second delayed text control successfully typed into Notepad on the same PC. This verifies that specific local send-text path; Unicode, live typing, iPhone input and other Windows input behavior remain unverified. The timer cancels if the WebSocket disconnects; keep the browser visible when switching to the target.
+
+2026-12-04: Windows 11, existing .venv Python 3.12.16, `python -m pytest -q`: 21 passed, 1 StarletteDeprecationWarning. Tests use fake input, capture and indicator adapters, including socket limits, pairing and token expiry and input cleanup failures. Mock adapters prevent power operations. A real Windows indicator process started and closed successfully; its visual placement was not independently inspected. JavaScript syntax check passed. No iPhone, PWA installation, LAN, cellular, cursor, real screen capture, clipboard, or performance tests were performed. No Tailscale executable found on PATH or in `C:\Program Files\Tailscale\tailscale.exe`; other installation locations were not inspected.
+
+Known issues: preview indicator visibility and screen behavior require physical Windows testing; WebSocket limits need further stress testing; no total file quota and filesystem races/reparse-point handling require review. Keyboard IME/live input and gyroscope are experimental; touchpad is height-capped; metric wrapping and GPU temperature label were improved but not visually verified. See SECURITY.md and ROADMAP.md.
+
+Next: continue authentication/session hardening and review remaining security blockers. Verify preview, UI and physical input on Windows and iPhone when devices are available. Private iPhone exposure is not yet approved.

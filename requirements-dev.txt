@@ -1,0 +1,3 @@
+# Test-only dependencies; httpx remains supported by the installed Starlette.
+pytest>=9,<10
+httpx>=0.29,<1

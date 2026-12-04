@@ -1,0 +1,88 @@
+# DeskPilot v0.1.0 — Windows + iPhone starter
+
+DeskPilot is a local-first personal PC remote. This is source code, not a finished production release or signed executable. No cloud API keys, Node.js, Docker or Mac required. Python 3.12 is the recommended compatibility baseline; other Python versions have not been tested with the Windows dependencies.
+
+## Setup (Windows 11)
+
+Open PowerShell in the project folder. Use the existing `.venv`; if it is missing, `setup.ps1` uses the centralized Python 3.12 SDK, or accepts `-Python 'C:\path\to\python.exe'`. Do not use an administrator terminal.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+The first command reuses a healthy `.venv` or creates one if absent, then installs project dependencies. Add `-Dev` for test dependencies. The second runs the companion in your interactive Windows session, listening ONLY on 127.0.0.1:8765. The execution policy override applies only to these individual PowerShell processes. Open http://127.0.0.1:8765 on the PC, enter the pairing code printed in the console, and test cursor/keyboard in a blank Notepad document. Use the tray icon for a new code, QR link, config folder, revocation and exit. Close the PC test web app before connecting an iPhone: only one controller can be active at a time.
+
+## iPhone access, at home or away (recommended)
+
+**M1 readiness:** The following is a proposed setup, not an approved or tested deployment. Resolve the blockers in [docs/SECURITY.md](docs/SECURITY.md) before exposing the service to a phone. Installation and networking changes require your approval. See [docs/CONNECTIVITY.md](docs/CONNECTIVITY.md).
+
+Use Tailscale private Serve (NOT Funnel), which provides HTTPS over the private tailnet. Free personal tier is available at the time of writing, subject to provider terms. Tailscale is optional for PC-local testing but required for phone connectivity in this starter. A custom LAN HTTPS transport independent of a provider is a future task. No router port forwarding, no public tunnels, no firewall changes.
+
+1. Install Tailscale on Windows and iPhone and sign in to the same personal tailnet. Keep the PC on and logged in. Use a restrictive tailnet policy; authorize only your own intended devices.
+2. Start the companion with `start.ps1` if it is not already running. In another PowerShell terminal run:
+
+```powershell
+tailscale serve --bg http://127.0.0.1:8765
+```
+
+Follow any Tailscale HTTPS setup prompts. Copy the exact HTTPS URL printed (no trailing slash). Exit DeskPilot from the tray, then restart it with your actual URL:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 -Origin 'https://YOUR-PC.YOUR-TAILNET.ts.net'
+```
+
+3. On iPhone, connect Tailscale, open that HTTPS URL in Safari, use Share > Add to Home Screen > Open as Web App (where offered). Open the installed app and enter a fresh one-time code from the PC tray/console. If you paired in Safari before installing, the home-screen app may need its own pairing. The tray QR opens the configured HTTPS address; it does not contain the code. Manual entry of the HTTPS URL is the fallback. Raw LAN IP access is deliberately not enabled.
+4. Test basic controls while sitting next to your computer. Test cellular connectivity only after verifying local behavior.
+5. Optional Windows startup, after testing (replace URL with your actual URL):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\startup.ps1 -Origin 'https://YOUR-PC.YOUR-TAILNET.ts.net'
+```
+
+Remove startup with `powershell -NoProfile -ExecutionPolicy Bypass -File .\startup.ps1 -Remove`. Stop private Serve with `tailscale serve reset` only if you intend to reset this machine's Serve configuration (may affect other Serve mappings). Check `tailscale serve status` first. Do not use Tailscale Funnel. See https://tailscale.com/docs/features/tailscale-serve and https://tailscale.com/docs/reference/tailscale-cli/serve.
+
+## Local configuration
+
+`%LOCALAPPDATA%\DeskPilot\config.json` is created at first start. Exit the companion before editing; changes take effect after restart. Example:
+
+```json
+{
+  "launcher": {"Notepad": "C:\\Windows\\System32\\notepad.exe"},
+  "power": false,
+  "clipboard": false,
+  "screen": false,
+  "files": false
+}
+```
+
+Enable individual sensitive capabilities deliberately by changing `false` to `true`. A paired device has all enabled capabilities. Launcher accepts only locally configured existing absolute .exe paths, without arguments or shell commands. Power actions require a phone confirmation and short-lived single-use nonce, but do not require local PC confirmation once enabled. Save open work before testing shutdown/restart. Clipboard is manual, not continuously synchronized. File transfer only exposes `%LOCALAPPDATA%\DeskPilot\transfers` (25 MiB upload cap per file, no overwrite, conservative filename rules; no total quota yet). Place PC files there yourself before downloading on iPhone. Screen preview sends repeated JPEG images of the primary screen at roughly 2 fps or less, not a video stream; it requires an active paired session and explicit start, and displays a PC indicator while active. Physical verification remains outstanding; see `docs/SECURITY.md`. GPU readings are optional NVIDIA utilization/temperature, not CPU temperatures; unavailable readings show N/A. No data telemetry or command-content logs.
+
+## Security and known limitations
+
+- Loopback binding + exact HTTPS origin allowlist + private VPN + pairing. One-time six-digit code expires after five minutes, five attempts per five minutes; restart if blocked. Tokens expire 30 days after pairing and are stored hashed on PC and in web app localStorage on phone. Pair again after expiry. Revoke all via tray or unpair closes the matching active session and releases held inputs. Forgetting locally without contacting the PC does not revoke the server token.
+- Authenticated remote input can be as powerful as your normal logged-in user. Only pair trusted devices. No admin, arbitrary shell API, public relay or Windows lock-screen/UAC bypass. Do not deploy on an employer's PC without approval. Use on personally authorized machines only.
+- One active controller at a time; mouse held buttons released on socket termination; idle socket timeout 20 seconds and client heartbeat 5 seconds. iOS foreground only, no background-control promise. Do not rely on this as an emergency control system.
+- Bluetooth and native haptics are not implemented. Air mouse and live text/IME/dictation are experimental. Virtual mouse mode uses the shared relative touchpad and button controls rather than a separate physical mouse layout. Profiles are presets, not yet individually editable. Button and tab reordering is text-based; richer customization is planned. Browser/media seek are app-dependent keyboard shortcuts. Multi-monitor video, true low-latency streaming, discovery via mDNS, packaged installer and signed update delivery are not implemented. No automatic public hosting.
+- This project has not undergone security review, performance benchmarks, dependency audit or actual Windows/iOS testing. Do not distribute to strangers or expose on the public internet as-is.
+
+## Development and test
+
+Backend modules: `deskpilot/server.py` (protocol, validation, authentication, optional features), `deskpilot/core.py` (Windows adapter), `deskpilot/__main__.py` (tray and launch). Frontend: `deskpilot/web/` (HTML, CSS, JS, manifest, service worker). Service worker deliberately does not cache private data or API responses.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+Tests use a fake adapter and do not send real PC commands. See `docs/STATUS.md` for current Windows test results and `docs/ROADMAP.md` for release gates.
+
+## Git
+
+```powershell
+git init
+git add .
+git commit -m "Initial DeskPilot starter"
+```
+
+Create a private GitHub repository yourself and add its remote. No repo has been created or pushed. Decide a license before public distribution. Never commit device tokens, local settings or certificates.

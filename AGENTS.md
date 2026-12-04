@@ -1,0 +1,7 @@
+# DeskPilot development instructions
+
+DeskPilot is a local-first Windows companion and iPhone PWA. Preserve Python/FastAPI/Uvicorn/WebSocket and dependency-light HTML/CSS/JS unless a documented decision justifies a change. Work incrementally; start with docs/STATUS.md and docs/HANDOFF.md and update both after meaningful work.
+
+Use `.\.venv\Scripts\python.exe`; do not recreate a healthy venv, modify global PATH, install global packages, remove Python versions, or change the centralized `C:\Development\SDKs` layout. Ask before installing SDKs or system tools and before changing OS, firewall, registry, networking, or startup configuration. Project dependencies stay in .venv. Inspect Git state and preserve existing changes; no push, publication, remote creation, or commits without authorization.
+
+Loopback is the default. Do not expose plaintext LAN or public endpoints, weaken authentication, bypass TLS validation, or enable sensitive capabilities by default. Never log tokens, pairing codes in reports, typed text, clipboard content, or screenshots. No unrestricted shell, file access or launch API. Keep power tests mocked; never execute real power actions in automated tests. Record actual verification separately from source inspection, and do not claim iPhone testing or performance measurements without evidence. Run targeted tests and the suite at integration checkpoints. See docs/SECURITY.md and docs/TESTING.md.

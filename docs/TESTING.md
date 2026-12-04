@@ -19,3 +19,5 @@ Upload tests use a reduced test-only quota to exercise the exact limit, rejected
 In-process tests use shortened deadlines to verify idle and total upload timeouts, partial-file removal and reuse of the slot. These tests do not establish suitable timeout values for a real mobile connection.
 
 Download tests verify authorization loss before headers and during an ASGI stream, prevent server pathsend bypass, and check a byte-range response. They do not measure already-buffered network bytes or verify browser handling of an interrupted download.
+
+If Node.js is already available, run `node --test tests/frontend/gesture.test.cjs` for simulated pointer cancellation, lost capture during drag and an early first tap. These tests are separate from pytest and do not require Node to run the application. They do not replace physical touch testing.

@@ -25,3 +25,5 @@ Upload limits now include a 250 MiB snapshot-based folder quota and one active u
 Uploads now have 15-second idle and 120-second total timeouts; tests cover stalled and slow uploads, cleanup and slot reuse. Timeouts are not yet validated on mobile networks; file-path races remain open.
 
 Downloads now recheck authorization at each ASGI output chunk and abort if it is lost; already sent/buffered bytes cannot be recalled. Unit and in-process integration tests cover revocation and byte ranges, not real network/browser interruption. Socket teardown now shields preview/input cleanup from cancellation; the affected test passed five repeated runs. Latest suite: 63 passed, one warning. AnyIO was already installed transitively and is now explicitly declared because the application uses its cancellation shield; no packages were installed.
+
+Touchpad cancellation now ends the whole gesture and clears pending movement, and an early first tap no longer initiates drag. Run `node --test tests/frontend/gesture.test.cjs` for three simulated pointer tests; Node is optional for development and not an application dependency. Physical iPhone gesture tests are outstanding.

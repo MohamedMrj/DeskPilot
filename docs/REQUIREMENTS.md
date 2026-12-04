@@ -10,7 +10,7 @@ Status key: V = implemented and verified for the stated evidence only; U = imple
 | MOU-02 | Tap/double tap/drag lock/two-finger horizontal and vertical scroll, natural scroll and configurable gestures | P | `app.js` gesture code; no natural-scroll option or full gesture validation |
 | MOU-03 | Configurable left/right/middle/back/forward, layout and mapping | P | Button ordering and x1/x2 exist; not arbitrary mapping or left-handed preset |
 | MOU-04 | Coalescing, backpressure, priority, smoothing, 60Hz, jitter/DPI/multi-monitor | P | Animation-frame batching and bufferedAmount limits; no benchmarks or complete priority/DPI design |
-| MOU-05 | Safe held-button/key release on disconnect, focus loss and end | P | server finally and browser visibility release; revoke delay and failure cases need tests |
+| MOU-05 | Safe held-button/key release on disconnect, focus loss and end | P | disconnect/revocation cleanup and multi-pointer cancellation covered by mocks; physical input and OS failure tests outstanding |
 | MOU-06 | Optional gyro with calibration, permission and fallback | P | experimental motion code; calibration, drift and physical iOS tests outstanding |
 | KEY-01 | Native keyboard, send text, live input, dictation and Unicode English/Swedish/Arabic | P | textarea and pynput typing exist; IME, autocorrection, dictation and Unicode unverified |
 | KEY-02 | Full modifiers, sticky state, F1–F12, navigation keys, shortcuts and favorites | P | one-shot modifier selection, function/navigation keys and basic shortcuts exposed; favorites and physical verification outstanding |

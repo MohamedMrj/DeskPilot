@@ -30,6 +30,8 @@ Uploads now time out after 15 seconds without a chunk or 120 seconds total; part
 
 Downloads now recheck authorization as ASGI chunks are sent and abort when access is lost; byte-range behavior and revocation are tested in process, but real network and browser behavior remain unverified. Socket teardown now shields input and preview cleanup from cancellation after an intermittent preview test failure. Latest suite: 63 passed, one existing Starlette warning; the affected preview test also passed five consecutive targeted runs.
 
+Touchpad cancellation now ends the entire gesture, discards pending movement, and releases held inputs when either pointer is cancelled or capture is lost. A first tap immediately after page load no longer starts a drag. Three simulated JavaScript gesture tests passed; the Python suite remains 63 passed with one existing warning. Physical touch and iPhone behavior remain unverified.
+
 Known issues: preview indicator visibility and screen behavior require physical Windows testing; WebSocket limits need further stress testing; file quota races, filesystem races/reparse-point handling and mobile upload timeout behavior require review. Keyboard IME/live input and gyroscope are experimental; touchpad is height-capped; metric wrapping and GPU temperature label were improved but not visually verified. See SECURITY.md and ROADMAP.md.
 
 Next: continue authentication/session hardening and review remaining security blockers. Verify preview, UI and physical input on Windows and iPhone when devices are available. Private iPhone exposure is not yet approved.

@@ -175,6 +175,28 @@ def test_pause_disconnects_releases_and_blocks_reconnect_until_resume(tmp_path):
         with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
             w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
 
+def test_failed_input_cleanup_blocks_new_session_until_retry_succeeds(tmp_path):
+    class FailingRelease(Fake):
+        failing=True
+        def release(self):
+            self.events.append(('release',))
+            if self.failing: raise OSError('simulated input release failure')
+    f=FailingRelease(); a=create_app(f,tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        t=pair(a,c)
+        with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+            w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
+            w.send_json({'type':'release'})
+            assert w.receive_json()['message']=='Input error; connection stopped for safety'
+            with pytest.raises(WebSocketDisconnect): w.receive_json()
+        with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+            w.send_json({'token':t})
+            with pytest.raises(WebSocketDisconnect) as closed: w.receive_json()
+            assert closed.value.code==1011
+        f.failing=False
+        with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+            w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
+
 def test_unpair_other_device_preserves_active_session_and_reconnect(tmp_path):
     import time
     f=Fake(); a=create_app(f,tmp_path,{ORIGIN})

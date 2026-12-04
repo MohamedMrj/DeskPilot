@@ -28,7 +28,7 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
     code=secrets.randbelow(1000000); pairing={'code':f'{code:06d}','until':clock()+300}; attempts=deque()
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
     app.state.pairing=pairing; app.state.devices=devices
-    app.state.origins=origins; active=None; socket_count=0; control_paused=False; guard=asyncio.Lock(); preview_lock=asyncio.Lock()
+    app.state.origins=origins; active=None; socket_count=0; control_paused=False; cleanup_required=False; guard=asyncio.Lock(); preview_lock=asyncio.Lock()
     def allowed(origin): return origin in origins
     def allowed_host(host):
         return host.lower() in ({o.split('://',1)[1].lower() for o in origins} | {'127.0.0.1:8765','localhost:8765'})
@@ -217,7 +217,7 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
         elif t=='ping': return {'type':'pong','id':msg.get('id')}
         else: raise ValueError('Unsupported or disabled command')
     async def ws_session(w:WebSocket):
-        nonlocal active
+        nonlocal active, cleanup_required
         await w.accept(); owns=False; pending=None; session=None
         try:
             raw=await asyncio.wait_for(w.receive_text(),5)
@@ -229,6 +229,11 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
                 if control_paused: await w.close(code=1013); return
                 if not valid(token): await w.close(code=1008); return
                 if active is not None: await w.close(code=1013); return
+                if cleanup_required:
+                    try: adapter.release()
+                    except Exception:
+                        await w.close(code=1011); return
+                    cleanup_required=False
                 session={'token_hash':digest(token),'revoked':asyncio.Event(),'stopped':asyncio.Event(),'preview':False,'closing':False}
                 active=session; owns=True
             await w.send_json({'type':'ready'}); times=deque()
@@ -264,14 +269,23 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
                         adapter.release(); adapter.power(p[0]); continue
                     result=dispatch(msg)
                     if result: await w.send_json(result)
-                except (ValueError,TypeError,KeyError,AttributeError,OSError) as exc:
+                except OSError as exc:
+                    if msg.get('type') in ('keys','hold','release'):
+                        await w.send_json({'type':'error','message':'Input error; connection stopped for safety'})
+                        break
+                    await w.send_json({'type':'error','message':str(exc)[:160]})
+                except (ValueError,TypeError,KeyError,AttributeError) as exc:
                     await w.send_json({'type':'error','message':str(exc)[:160]})
         except (WebSocketDisconnect,asyncio.TimeoutError,ValueError,RuntimeError,KeyError): pass
         finally:
             if owns:
                 session['closing']=True
                 try:
-                    adapter.release()
+                    try:
+                        adapter.release()
+                        cleanup_required=False
+                    except Exception:
+                        cleanup_required=True
                 finally:
                     try: await stop_preview(session)
                     finally:

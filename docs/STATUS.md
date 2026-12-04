@@ -10,6 +10,8 @@ User reconfirmed local startup and pairing, then confirmed that the five-second 
 
 Tray menu now has Pause remote input and Resume remote input. Pause disconnects the active WebSocket, releases held inputs and blocks reconnection while preserving device authorizations. It resets on server restart and does not disable authenticated HTTP file transfers. The tray interaction itself has not yet been physically tested.
 
+Input cleanup now fails closed: an input error stops the session, and if disconnect cleanup fails, later controller sessions are rejected until a cleanup retry succeeds. This behavior has mocked coverage; actual Windows failure behavior has not been physically verified. Latest suite: 23 passed, one existing Starlette warning. JavaScript syntax validation passed.
+
 Known issues: preview indicator visibility and screen behavior require physical Windows testing; WebSocket limits need further stress testing; no total file quota and filesystem races/reparse-point handling require review. Keyboard IME/live input and gyroscope are experimental; touchpad is height-capped; metric wrapping and GPU temperature label were improved but not visually verified. See SECURITY.md and ROADMAP.md.
 
 Next: continue authentication/session hardening and review remaining security blockers. Verify preview, UI and physical input on Windows and iPhone when devices are available. Private iPhone exposure is not yet approved.

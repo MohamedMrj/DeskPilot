@@ -5,3 +5,5 @@ Read STATUS.md, SECURITY.md and REQUIREMENTS.md first. M0 was an audit, not an e
 User confirmed local start and pairing and successfully tested the five-second delayed send control typing into Notepad. It cancels on socket disconnect, including page hiding. Other input paths and iPhone use remain unverified.
 
 Tray Pause/Resume remote input was added with mocked integration tests (22 tests pass). Pause disconnects WebSockets and blocks reconnection until resume; it preserves pairing, resets on restart, and does not block authenticated HTTP file transfers. Physical tray testing is pending.
+
+Input command release failures now stop the session. Failed disconnect cleanup blocks subsequent controller admission until retry succeeds; frontend reports this state. Mocked tests pass (23 tests); physical Windows failure and recovery remain unverified. A Git repository now exists on branch main with an origin; inspect its status before changes and do not push or commit without authorization.

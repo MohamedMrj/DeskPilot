@@ -13,7 +13,7 @@ Status key: V = implemented and verified for the stated evidence only; U = imple
 | MOU-05 | Safe held-button/key release on disconnect, focus loss and end | P | server finally and browser visibility release; revoke delay and failure cases need tests |
 | MOU-06 | Optional gyro with calibration, permission and fallback | P | experimental motion code; calibration, drift and physical iOS tests outstanding |
 | KEY-01 | Native keyboard, send text, live input, dictation and Unicode English/Swedish/Arabic | P | textarea and pynput typing exist; IME, autocorrection, dictation and Unicode unverified |
-| KEY-02 | Full modifiers, sticky state, F1–F12, navigation keys, shortcuts and favorites | P | adapter accepts chords and function keys; UI exposes subset, no sticky modifiers/favorites |
+| KEY-02 | Full modifiers, sticky state, F1–F12, navigation keys, shortcuts and favorites | P | one-shot modifier selection, function/navigation keys and basic shortcuts exposed; favorites and physical verification outstanding |
 | KEY-03 | Explicit bidirectional clipboard | U | capability-gated manual commands; Windows/iPhone behavior unverified |
 | MED-01 | Play/pause, skip, seek, mute and volume adjustment | U | media/shortcut commands implemented; actual application behavior unverified |
 | MED-02 | Actual volume synchronization/slider and genuine media metadata | N | no Windows volume or media-session integration |

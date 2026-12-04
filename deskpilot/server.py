@@ -1,4 +1,4 @@
-import asyncio, hashlib, hmac, json, math, os, re, secrets, time
+import asyncio, hashlib, hmac, json, math, os, re, secrets, stat, time
 from pathlib import Path
 from collections import deque
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException
@@ -171,17 +171,26 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
                 await asyncio.to_thread(preview_indicator.hide)
                 raise HTTPException(503,'Screen preview indicator unavailable')
             return Response(picture,media_type='image/jpeg')
+    def is_reparse(path):
+        try: info=path.lstat()
+        except FileNotFoundError: return False
+        return stat.S_ISLNK(info.st_mode) or bool(getattr(info,'st_file_attributes',0) & 0x400)
     def filedir():
         if not config['files']: raise HTTPException(403,'Files disabled locally')
-        p=root/'transfers'; p.mkdir(exist_ok=True); return p.resolve()
+        p=root/'transfers'
+        if is_reparse(p): raise HTTPException(403,'Unsafe transfer directory')
+        try: p.mkdir(exist_ok=True)
+        except FileExistsError: raise HTTPException(403,'Unsafe transfer directory')
+        if is_reparse(p) or not p.is_dir() or p.resolve()!=root.resolve()/'transfers': raise HTTPException(403,'Unsafe transfer directory')
+        return p.resolve()
     def filename(name):
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._ -]{0,100}',name) or name.endswith(('.', ' ')) or name.split('.')[0].upper() in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]}: raise HTTPException(400,'Unsafe filename')
         p=filedir()/name
-        if p.is_symlink() or p.resolve().parent!=filedir(): raise HTTPException(400,'Unsafe path')
+        if is_reparse(p) or p.resolve().parent!=filedir(): raise HTTPException(400,'Unsafe path')
         return p
     @app.get('/api/files')
     async def files(req:Request):
-        auth(req); return [p.name for p in filedir().iterdir() if p.is_file() and not p.is_symlink() and not p.name.startswith('.')]
+        auth(req); return [p.name for p in filedir().iterdir() if not p.name.startswith('.') and not is_reparse(p) and p.is_file()]
     @app.put('/api/files/{name}')
     async def upload(name:str,req:Request):
         auth(req); p=filename(name); total=0; tmp=p.parent/('.'+secrets.token_hex(16)+'.part')

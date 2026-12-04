@@ -9,3 +9,7 @@ Tray Pause/Resume remote input was added with mocked integration tests (22 tests
 Input command release failures now stop the session. Failed disconnect cleanup blocks subsequent controller admission until retry succeeds; frontend reports this state. Mocked tests pass (23 tests); physical Windows failure and recovery remain unverified. A Git repository now exists on branch main with an origin; inspect its status before changes and do not push or commit without authorization.
 
 Status metrics share a four-second in-memory sample, with a lock preventing overlapping sampling. Tests cover cache expiry and concurrent requests; the latest full suite passed 25 tests with one upstream warning. No performance benchmark has been run.
+
+File-transfer paths now reject reparse-point directories and entries; a Windows junction test passes. The checks remain vulnerable to filesystem changes between checking and opening, so do not mark the file capability safe or enable it by default. Latest suite: 26 passed, one upstream warning.
+
+Keyboard UI now exposes F1–F12, navigation keys and one-shot modifier selection (up to three modifiers plus one key). Backend chord-size coverage and syntax check pass; latest suite 27 passed, one upstream warning. Frontend interaction and physical key behavior are unverified.

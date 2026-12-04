@@ -5,3 +5,5 @@ Automated suite: `.\.venv\Scripts\python.exe -m pytest -v`; Fake adapter capture
 Next layers: unit tests for validators and clock boundaries; integration/security tests for revocation, release, resource limits and file races; frontend tests for pointer cancellation, live input/composition and reconnect; physical Windows tests in a safe editable document; physical iPhone Safari and installed PWA tests over approved HTTPS; performance and long-running tests with actual measurement. Never use real power actions in automated tests; do not claim unrun tests.
 
 An integration test simulates repeated input-release failure, checks that the session stops and reconnection is denied, and verifies reconnection after cleanup succeeds. This does not simulate an actual OS input failure or process crash.
+
+The file-transfer test creates a Windows directory junction in pytest's temporary directory and checks that list, download and upload reject it. It does not establish safety against concurrent filesystem replacement or every Windows reparse-point type.

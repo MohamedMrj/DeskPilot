@@ -46,6 +46,16 @@ def test_bad_token(env):
         with pytest.raises(WebSocketDisconnect): w.receive_json()
     assert f.events==[]
 
+def test_keyboard_chord_limit_and_function_key(env):
+    a,c,f,p=env; t=pair(a,c)
+    with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+        w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
+        w.send_json({'type':'keys','keys':['ctrl','alt','shift','f12']})
+        w.send_json({'type':'keys','keys':['ctrl','alt','shift','win','f12']})
+        assert w.receive_json()['type']=='error'
+    assert ('chord',['ctrl','alt','shift','f12']) in f.events
+    assert not any(e[0]=='chord' and len(e[1])>4 for e in f.events)
+
 def test_websocket_rejects_bad_host_and_oversized_auth(tmp_path):
     f=Fake(); a=create_app(f,tmp_path,{ORIGIN})
     with TestClient(a,base_url=ORIGIN) as c:
@@ -123,6 +133,29 @@ def test_file_and_power(tmp_path):
         w.send_json({'token':t});w.receive_json();w.send_json({'type':'power_commit','nonce':'fake'});assert w.receive_json()['type']=='error'
         w.send_json({'type':'power_prepare','action':'lock'});m=w.receive_json();w.send_json({'type':'power_commit','nonce':m['nonce']});w.send_json({'type':'ping'});w.receive_json();assert ('power','lock') in f.events
         w.send_json({'type':'power_commit','nonce':m['nonce']});assert w.receive_json()['type']=='error'
+
+def test_file_transfer_rejects_linked_transfer_directory(tmp_path):
+    import os
+    import sys
+    root=tmp_path/'app'; root.mkdir()
+    (root/'config.json').write_text(json.dumps({'files':True}))
+    outside=tmp_path/'outside'; outside.mkdir(); (outside/'private.txt').write_text('private')
+    link=root/'transfers'
+    if sys.platform=='win32':
+        import _winapi
+        _winapi.CreateJunction(str(outside),str(link))
+    else: link.symlink_to(outside,target_is_directory=True)
+    try:
+        a=create_app(Fake(),root,{ORIGIN})
+        with TestClient(a,base_url=ORIGIN) as c:
+            t=pair(a,c); headers={'Authorization':'Bearer '+t}
+            assert c.get('/api/files',headers=headers).status_code==403
+            assert c.get('/api/files/private.txt',headers=headers).status_code==403
+            assert c.put('/api/files/new.txt',headers=headers,content=b'no').status_code==403
+        assert not (outside/'new.txt').exists()
+    finally:
+        if os.name=='nt': link.rmdir()
+        else: link.unlink()
 
 def test_static(env):
     a,c,f,p=env

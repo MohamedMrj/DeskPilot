@@ -11,7 +11,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-The first command reuses a healthy `.venv` or creates one if absent, then installs project dependencies. Add `-Dev` for test dependencies. The second runs the companion in your interactive Windows session, listening ONLY on 127.0.0.1:8765. The execution policy override applies only to these individual PowerShell processes. Open http://127.0.0.1:8765 on the PC, enter the pairing code printed in the console, and test cursor/keyboard in a blank Notepad document. Use the tray icon for a new code, QR link, config folder, revocation and exit. Close the PC test web app before connecting an iPhone: only one controller can be active at a time.
+The first command reuses a healthy `.venv` or creates one if absent, then installs project dependencies. Add `-Dev` for test dependencies. The second runs the companion in your interactive Windows session, listening ONLY on 127.0.0.1:8765. The execution policy override applies only to these individual PowerShell processes. Open http://127.0.0.1:8765 on the PC, choose **New pairing code** from the tray icon (tray mode no longer prints the code to the console, so logs are safe to share; `--headless` still prints it) and enter it, and test cursor/keyboard in a blank Notepad document. Use the tray icon for a new code, QR link, config folder, revocation and exit. Close the PC test web app before connecting an iPhone: only one controller can be active at a time.
 
 ## iPhone access, at home or away (recommended)
 

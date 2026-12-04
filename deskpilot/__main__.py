@@ -113,8 +113,11 @@ def main():
     server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=8765,ws_max_size=131072,access_log=False))
     def renew():
         app.state.pairing.update(code=f'{secrets.randbelow(1000000):06d}',until=time.monotonic()+300)
-        print('Pairing code (5 minutes):',app.state.pairing['code'],flush=True)
-    renew(); print('Open http://127.0.0.1:8765 on PC. Phone origin:',a.origin or 'Not configured',flush=True)
+        if a.headless: print('Pairing code (5 minutes):',app.state.pairing['code'],flush=True)
+    if a.headless: renew()
+    else: app.state.pairing.update(code='',until=0)  # no code is printed in tray mode; use the tray's New pairing code
+    print('Open http://127.0.0.1:8765 on PC. Phone origin:',a.origin or 'Not configured',flush=True)
+    if not a.headless: print('To pair, choose "New pairing code" from the DeskPilot tray icon.',flush=True)
     if a.headless: server.run(); return
     import pystray
     from PIL import Image,ImageDraw

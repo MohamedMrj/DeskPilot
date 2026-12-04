@@ -606,3 +606,27 @@ def test_second_controller_is_rejected_with_busy_reason(tmp_path):
                 with pytest.raises(WebSocketDisconnect) as closed: second.receive_json()
                 assert closed.value.code==1013 and closed.value.reason=='busy'
             first.send_json({'type':'ping','id':1}); assert first.receive_json()['type']=='pong'
+
+
+def test_unexpected_adapter_exception_stops_session_and_releases(tmp_path):
+    class Boom(Fake):
+        def move(self,x,y): raise RuntimeError('adapter exploded')
+    f=Boom(); a=create_app(f,tmp_path,{ORIGIN})
+    with TestClient(a,base_url=ORIGIN) as c:
+        t=pair(a,c)
+        with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+            w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
+            w.send_json({'type':'move','x':1,'y':1})
+            assert w.receive_json()['type']=='error'
+            with pytest.raises(WebSocketDisconnect): w.receive_json()
+        assert ('release',) in f.events
+        with c.websocket_connect('/ws',headers={'Origin':ORIGIN}) as w:
+            w.send_json({'token':t}); assert w.receive_json()['type']=='ready'
+
+
+def test_corrupt_device_state_fails_closed_and_is_preserved(tmp_path):
+    (tmp_path/'devices.json').write_text('{not json',encoding='utf-8')
+    a=create_app(Fake(),tmp_path,{ORIGIN})
+    assert a.state.devices=={}
+    assert (tmp_path/'devices.corrupt.json').read_text(encoding='utf-8')=='{not json'
+

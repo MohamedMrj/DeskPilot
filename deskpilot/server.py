@@ -34,7 +34,16 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
     for capability in SENSITIVE_CAPABILITIES:
         if type(config[capability]) is not bool:
             raise ValueError(f'Configuration {capability} must be true or false')
-    devices=json.loads(statefile.read_text(encoding='utf-8')) if statefile.exists() else {}
+    devices={}
+    if statefile.exists():
+        try:
+            devices=json.loads(statefile.read_text(encoding='utf-8'))
+            if not isinstance(devices,dict): raise ValueError('device state is not an object')
+        except (ValueError,OSError):
+            # Fail closed: keep the unreadable file for inspection and start with no paired devices.
+            devices={}
+            try: statefile.replace(statefile.with_name('devices.corrupt.json'))
+            except OSError: pass
     def save():
         tmp=statefile.with_suffix('.tmp'); tmp.write_text(json.dumps(devices,indent=2),encoding='utf-8'); tmp.replace(statefile)
     code=secrets.randbelow(1000000); pairing={'code':f'{code:06d}','until':clock()+300}; attempts=deque()
@@ -385,6 +394,10 @@ def create_app(adapter, directory, origins, *, clock=time.monotonic, wallclock=t
                     request_id=msg.get('request_id') if is_text else None
                     if type(request_id) is int and 1<=request_id<=9007199254740991: error['request_id']=request_id
                     await w.send_json(error)
+                except Exception:
+                    # Unexpected adapter failure: report generically and stop the session (fails closed, releases input).
+                    await w.send_json({'type':'error','message':'Input error; connection stopped for safety'})
+                    break
         except (WebSocketDisconnect,asyncio.TimeoutError,ValueError,RuntimeError,KeyError): pass
         finally:
             if owns:
